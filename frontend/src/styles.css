@@ -1,0 +1,69 @@
+:root {
+  font-family: Inter, system-ui, -apple-system, Blinkeless, sans-serif;
+  color: #1b1b1f;
+  background: #f6f7f9;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+.app { min-height: 100vh; }
+main { max-width: 720px; margin: 0 auto; padding: 20px 16px 88px; }
+h1 { margin: 0 0 16px; font-size: 24px; }
+.filters, .create-form { display: grid; gap: 10px; }
+input, select, textarea {
+  width: 100%;
+  border: 1px solid #d7d9df;
+  border-radius: 10px;
+  background: white;
+  padding: 11px 12px;
+}
+textarea { min-height: 120px; resize: vertical; }
+button {
+  border: 0;
+  border-radius: 10px;
+  background: #168ce6;
+  color: white;
+  padding: 12px 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+button:disabled { opacity: .6; cursor: default; }
+.check { display: flex; align-items: center; gap: 8px; }
+.check input { width: auto; }
+.counter { color: #687080; font-size: 13px; }
+.listing-list { display: grid; gap: 10px; margin-top: 14px; }
+.listing-card {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  border-radius: 12px;
+  background: white;
+  padding: 10px;
+  box-shadow: 0 1px 4px rgb(31 35 48 / 8%);
+}
+.listing-card img { width: 96px; height: 96px; border-radius: 8px; object-fit: cover; }
+.listing-card h3 { margin: 2px 0 6px; font-size: 16px; }
+.listing-card p { margin: 3px 0; color: #687080; }
+.listing-card .price { color: #168ce6; font-weight: 800; }
+.seller-profile { text-align: center; background: white; border-radius: 12px; padding: 16px; }
+.seller-profile img, .avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
+.avatar { background: #dfe7ef; margin: 0 auto; }
+.seller-profile h2 { margin: 10px 0 4px; }
+.seller-profile p { margin: 4px 0; color: #687080; }
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 68px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid #e4e6ea;
+  background: rgb(255 255 255 / 96%);
+}
+.bottom-nav button { border-radius: 0; background: transparent; color: #687080; }
+.bottom-nav button.active { color: #168ce6; }
+.error { color: #bd2937; }
+.success { color: #167447; }
