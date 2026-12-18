@@ -6,7 +6,7 @@ import ProfilePage from './pages/ProfilePage';
 type Tab = 'search' | 'create' | 'profile';
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('search');
+  const [tab, setTab] = useState<Tab>('create');
   const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
   useEffect(() => {
@@ -16,17 +16,17 @@ export default function App() {
 
   return (
     <div className="app">
+      <nav className="top-nav" aria-label="Основная навигация">
+        <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>Поиск</button>
+        <button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Создать объявления</button>
+        <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>Профиль</button>
+      </nav>
       <main>
         {demoMode ? <p className="demo-notice">Демо-режим: объявления сохраняются только в этом браузере. Публикация в MAX не выполняется.</p> : null}
         {tab === 'search' && <SearchPage />}
         {tab === 'create' && <CreatePage />}
         {tab === 'profile' && <ProfilePage />}
       </main>
-      <nav className="bottom-nav" aria-label="Основная навигация">
-        <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>Поиск</button>
-        <button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Создать</button>
-        <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>Профиль</button>
-      </nav>
     </div>
   );
 }
