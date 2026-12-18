@@ -7,15 +7,17 @@ type Tab = 'search' | 'create' | 'profile';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('search');
+  const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
   useEffect(() => {
     const path = window.location.pathname;
-    if (path.includes('/profile')) setTab('profile');
+    if (path.includes('/profile') || new URLSearchParams(window.location.search).has('user')) setTab('profile');
   }, []);
 
   return (
     <div className="app">
       <main>
+        {demoMode ? <p className="demo-notice">Демо-режим: объявления сохраняются только в этом браузере. Публикация в MAX не выполняется.</p> : null}
         {tab === 'search' && <SearchPage />}
         {tab === 'create' && <CreatePage />}
         {tab === 'profile' && <ProfilePage />}

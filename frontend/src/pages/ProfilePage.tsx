@@ -9,7 +9,7 @@ export default function ProfilePage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const userId = params.get('user') || String(window.WebApp?.initDataUnsafe?.user?.id || '');
+    const userId = params.get('user') || String(window.WebApp?.initDataUnsafe?.user?.id || (import.meta.env.VITE_DEMO_MODE === 'true' ? '42' : ''));
     if (!userId) {
       setError('Откройте профиль через кнопку в публикации или из аккаунта MAX');
       return;

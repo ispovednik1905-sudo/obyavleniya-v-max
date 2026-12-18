@@ -38,6 +38,13 @@ Frontend будет доступен на `http://localhost:5173`, API — на 
 npm run build
 ```
 
+## Публичное демо
+
+При отправке изменений в `main` GitHub Actions публикует frontend на GitHub Pages:
+`https://ispovednik1905-sudo.github.io/obyavleniya-v-max/`.
+
+Это демонстрационный режим без backend и без публикации в MAX. Начальное объявление показывается для примера; созданные объявления сохраняются только в `localStorage` браузера. Для реальной публикации запустите backend и PostgreSQL по настройкам ниже.
+
 ## Переменные окружения
 
 - `DATABASE_URL` — строка подключения PostgreSQL;

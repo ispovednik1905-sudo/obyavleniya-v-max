@@ -67,3 +67,12 @@ button:disabled { opacity: .6; cursor: default; }
 .bottom-nav button.active { color: #168ce6; }
 .error { color: #bd2937; }
 .success { color: #167447; }
+.demo-notice {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid #f0d48a;
+  border-radius: 10px;
+  background: #fff8df;
+  color: #674d00;
+  font-size: 13px;
+}

@@ -40,7 +40,9 @@ export default function CreatePage() {
         phone,
         imageTokens: tokens,
       });
-      setMessage('Объявление опубликовано');
+      setMessage(import.meta.env.VITE_DEMO_MODE === 'true'
+        ? 'Объявление сохранено в демо в этом браузере. Публикация в MAX отключена.'
+        : 'Объявление опубликовано');
       setTitle('');
       setDescription('');
       setPrice('');
@@ -84,7 +86,7 @@ export default function CreatePage() {
           }}
         />
         <span className="counter">{files.length}/10 фотографий</span>
-        {message ? <p className={message.includes('опубликовано') ? 'success' : 'error'}>{message}</p> : null}
+        {message ? <p className={message.includes('сохранено') || message.includes('опубликовано') ? 'success' : 'error'}>{message}</p> : null}
         <button type="submit" disabled={busy}>{busy ? 'Публикация...' : 'Опубликовать'}</button>
       </form>
     </section>
