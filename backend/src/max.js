@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { waitForTargetRateLimit } from './rate-limiter.js';
 
 export function verifyInitData(initData, botToken, nodeEnv = 'production') {
   if (!initData) {
@@ -52,17 +53,47 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl) 
     method: 'POST',
     headers: authHeader(token),
   });
-  if (!prepared.ok) throw new Error(`MAX upload preparation failed: ${prepared.status}`);
+  if (!prepared.ok) {
+    const error = new Error(`MAX upload preparation failed: ${prepared.status}`);
+    error.status = prepared.status;
+    throw error;
+  }
   const data = await prepared.json();
   if (!data.url) throw new Error('MAX upload preparation returned no URL');
 
   const form = new FormData();
   form.append('data', new Blob([buffer], { type: mimeType }), filename);
   const uploaded = await fetch(data.url, { method: 'POST', body: form });
-  if (!uploaded.ok) throw new Error(`MAX image upload failed: ${uploaded.status}`);
+  if (!uploaded.ok) {
+    const error = new Error(`MAX image upload failed: ${uploaded.status}`);
+    error.status = uploaded.status;
+    throw error;
+  }
   const result = await uploaded.json();
   if (!result.token) throw new Error('MAX image upload returned no token');
   return result.token;
+}
+
+export async function publishMaxMessage({ chatId, text, attachments = [] }, token, messagesUrl) {
+  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and target chat ID are required');
+  await waitForTargetRateLimit('max', chatId);
+  const response = await fetch(messagesUrl, {
+    method: 'POST',
+    headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text, attachments }),
+  });
+  if (!response.ok) {
+    const error = new Error(`MAX publish failed: ${response.status} ${await response.text()}`);
+    error.status = response.status;
+    throw error;
+  }
+  const result = await response.json();
+  if (result?.code || result?.error) {
+    const error = new Error(`MAX API error: ${JSON.stringify(result.error || result)}`);
+    error.status = Number(result.status || result.code) || undefined;
+    throw error;
+  }
+  return result;
 }
 
 export async function publishListing(listing, token, messagesUrl, miniAppUrl, chatId, botUsername) {
@@ -94,13 +125,5 @@ export async function publishListing(listing, token, messagesUrl, miniAppUrl, ch
     },
   });
 
-  const response = await fetch(messagesUrl, {
-    method: 'POST',
-    headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, attachments }),
-  });
-  if (!response.ok) {
-    throw new Error(`MAX publish failed: ${response.status} ${await response.text()}`);
-  }
-  return response.json();
+  return publishMaxMessage({ chatId, text, attachments }, token, messagesUrl);
 }

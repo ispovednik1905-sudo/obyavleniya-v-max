@@ -142,7 +142,7 @@ export async function getSeller(userId: string) {
 }
 
 export async function uploadFile(file: File) {
-  if (DEMO_MODE) return { token: `demo-${file.name}` };
+  if (DEMO_MODE) return { token: `demo-${file.name}`, assetId: `demo-${Date.now()}-${Math.random()}` };
   const form = new FormData();
   form.append('file', file);
   const response = await fetch(`${API}/upload`, {
@@ -151,7 +151,7 @@ export async function uploadFile(file: File) {
     body: form,
   });
   if (!response.ok) throw new Error((await response.json()).error || 'Не удалось загрузить фото');
-  return response.json() as Promise<{ token: string }>;
+  return response.json() as Promise<{ token: string; assetId: string }>;
 }
 
 export async function createListing(body: Record<string, unknown>) {

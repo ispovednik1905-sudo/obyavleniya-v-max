@@ -27,11 +27,13 @@ export default function CreatePage() {
     setMessage('');
     try {
       const tokens: string[] = [];
+      const imageAssets: string[] = [];
       for (const file of files) {
         const result = await uploadFile(file);
         tokens.push(result.token);
+        imageAssets.push(result.assetId);
       }
-      await createListing({
+      const result = await createListing({
         title,
         description,
         price: isFree ? null : Number(price),
@@ -39,10 +41,11 @@ export default function CreatePage() {
         subcategory,
         phone,
         imageTokens: tokens,
+        imageAssets,
       });
-      setMessage(import.meta.env.VITE_DEMO_MODE === 'true'
+      setMessage(result.syncWarning || (import.meta.env.VITE_DEMO_MODE === 'true'
         ? 'Объявление сохранено в демо в этом браузере. Публикация в MAX отключена.'
-        : 'Объявление опубликовано');
+        : 'Объявление опубликовано'));
       setTitle('');
       setDescription('');
       setPrice('');
