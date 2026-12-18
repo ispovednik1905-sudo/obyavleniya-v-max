@@ -74,6 +74,22 @@ fastify.post('/api/listings', async (request, reply) => {
   return { ok: true, listing };
 });
 
+fastify.patch('/api/listings/:id/sold', async (request, reply) => {
+  const user = getUser(request);
+  if (!user) return reply.code(401).send({ error: 'Не удалось проверить пользователя MAX' });
+  const id = String(request.params.id);
+  if (!/^\d+$/.test(id)) return reply.code(400).send({ error: 'Некорректный ID объявления' });
+
+  const result = await pool.query(
+    'UPDATE listings SET is_sold = TRUE WHERE id = $1 AND user_id = $2 RETURNING *',
+    [id, user.id]
+  );
+  if (!result.rows.length) {
+    return reply.code(404).send({ error: 'Объявление не найдено или принадлежит другому пользователю' });
+  }
+  return { listing: result.rows[0] };
+});
+
 fastify.get('/api/listings', async (request) => {
   const query = request.query;
   const page = Math.max(1, Number(query.page || 1));

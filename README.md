@@ -43,7 +43,7 @@ npm run build
 При отправке изменений в `main` GitHub Actions публикует frontend на GitHub Pages:
 `https://ispovednik1905-sudo.github.io/obyavleniya-v-max/`.
 
-Это демонстрационный режим без backend и без публикации в MAX. Начальное объявление показывается для примера; созданные объявления сохраняются только в `localStorage` браузера. Для реальной публикации запустите backend и PostgreSQL по настройкам ниже.
+Это демонстрационный режим без backend и без публикации в MAX. Начальное объявление показывается для примера; созданные объявления и отметки «Продано» сохраняются только в `localStorage` браузера. Для реальной публикации запустите backend и PostgreSQL по настройкам ниже.
 
 ## Переменные окружения
 
@@ -65,7 +65,9 @@ npm run build
 - `GET /api/categories`
 - `POST /api/upload`
 - `POST /api/listings`
+- `PATCH /api/listings/:id/sold` — отметить объявление проданным (только владелец);
 - `GET /api/listings?category=&subcategory=&minPrice=&maxPrice=&search=&page=&limit=`
 - `GET /api/sellers/:userId`
 
 Клиент передаёт данные авторизации MAX в заголовке `X-Max-Init-Data`.
+У объявлений есть отметка `is_sold`: владелец ставит её из своего профиля; отметка видна также в поиске.

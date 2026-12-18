@@ -47,6 +47,19 @@ button:disabled { opacity: .6; cursor: default; }
 .listing-card h3 { margin: 2px 0 6px; font-size: 16px; }
 .listing-card p { margin: 3px 0; color: #687080; }
 .listing-card .price { color: #168ce6; font-weight: 800; }
+.sold-badge {
+  display: inline-block;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background: #e8e9ec;
+  color: #4b505b;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.sold-button { margin-top: 8px; padding: 8px 12px; font-size: 13px; }
+.listing-updating { opacity: .65; pointer-events: none; }
 .seller-profile { text-align: center; background: white; border-radius: 12px; padding: 16px; }
 .seller-profile img, .avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
 .avatar { background: #dfe7ef; margin: 0 auto; }

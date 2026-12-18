@@ -11,8 +11,11 @@ CREATE TABLE IF NOT EXISTS listings (
   subcategory TEXT,
   phone TEXT NOT NULL,
   image_tokens JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_sold BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE listings ADD COLUMN IF NOT EXISTS is_sold BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS listings_category_idx ON listings(category);
 CREATE INDEX IF NOT EXISTS listings_created_idx ON listings(created_at DESC);

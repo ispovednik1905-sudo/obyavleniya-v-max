@@ -11,6 +11,7 @@ export type Listing = {
   subcategory: string | null;
   phone: string;
   image_tokens: string[];
+  is_sold: boolean;
   created_at: string;
 };
 
@@ -51,6 +52,7 @@ const INITIAL_DEMO_LISTINGS: Listing[] = [{
   subcategory: 'Телефоны',
   phone: '+7 900 000-00-00',
   image_tokens: [],
+  is_sold: false,
   created_at: '2026-12-18T06:13:09.787Z',
 }];
 
@@ -75,6 +77,26 @@ export async function getCategories(): Promise<Category[]> {
   const response = await fetch(`${API}/categories`);
   if (!response.ok) throw new Error('Не удалось загрузить категории');
   return response.json();
+}
+
+export async function markListingSold(listingId: number) {
+  if (DEMO_MODE) {
+    const listings = readDemoListings();
+    const updated = listings.map((listing) => (
+      listing.id === listingId ? { ...listing, is_sold: true } : listing
+    ));
+    const listing = updated.find((item) => item.id === listingId);
+    if (!listing) throw new Error('Объявление не найдено');
+    localStorage.setItem(DEMO_LISTINGS_KEY, JSON.stringify(updated));
+    return listing;
+  }
+  const response = await fetch(`${API}/listings/${listingId}/sold`, {
+    method: 'PATCH',
+    headers: initDataHeaders(),
+  });
+  if (!response.ok) throw new Error((await response.json()).error || 'Не удалось отметить объявление проданным');
+  const data = await response.json() as { listing: Listing };
+  return data.listing;
 }
 
 export async function getListings(params: URLSearchParams) {
@@ -150,6 +172,7 @@ export async function createListing(body: Record<string, unknown>) {
       subcategory: body.subcategory ? String(body.subcategory) : null,
       phone: String(body.phone),
       image_tokens: [],
+      is_sold: false,
       created_at: new Date().toISOString(),
     };
     localStorage.setItem(DEMO_LISTINGS_KEY, JSON.stringify([listing, ...listings]));
