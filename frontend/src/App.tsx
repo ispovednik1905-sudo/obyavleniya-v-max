@@ -17,8 +17,8 @@ export default function App() {
   return (
     <div className="app">
       <nav className="top-nav" aria-label="Основная навигация">
-        <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>Поиск</button>
-        <button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Создать объявления</button>
+        <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>Поиск объявлений</button>
+        <button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Создать объявление</button>
         <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>Профиль</button>
       </nav>
       <main>
