@@ -159,6 +159,22 @@ Repository → Settings → Secrets and variables → Actions.
 После настройки ключей отключить вход root по паролю (`PasswordAuthentication no`,
 `PermitRootLogin prohibit-password`) и ротировать старый root-пароль.
 
+### 2.8. Превращение каталога в git-клон (перед включением CI)
+
+Если код на сервер попал архивом, а не `git clone`, один раз выполните:
+
+```bash
+cd /opt/obyavleniya-max
+sudo -u deploy git init
+sudo -u deploy git remote add origin https://github.com/ispovednik1905-sudo/obyavleniya-v-max.git
+sudo -u deploy git fetch origin
+sudo -u deploy git checkout -f -B main origin/main
+```
+
+`.env` и `data/media` не затрагиваются (они в `.gitignore`). После этого
+`deploy.yml` сможет делать `git pull --ff-only`. Требуется, чтобы коммит с
+production-кодом уже был в `origin/main`.
+
 ## 4. Как идёт деплой
 
 1. PR → `ci.yml`: lint, typecheck, миграции на `obyavleniya_test`, тесты, сборка фронта,

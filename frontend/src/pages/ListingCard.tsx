@@ -38,7 +38,7 @@ export default function ListingCard({
       {firstImage ? (
         <img className="listing-photo" src={firstImage.url} alt={listing.title} loading="lazy" />
       ) : (
-        <div className="listing-photo listing-photo-empty" aria-label={t('listing.demoImage')} />
+        <div className="listing-photo listing-photo-empty" aria-label={t('listing.noPhoto')} />
       )}
       <div className="listing-body">
         <div className="badges">

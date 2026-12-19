@@ -63,7 +63,7 @@ export default function ListingDetailPage({
               ))}
             </div>
           ) : (
-            <div className="detail-photo-empty">{t('listing.demoImage')}</div>
+            <div className="detail-photo-empty">{t('listing.noPhoto')}</div>
           )}
 
           <p className="detail-price">

@@ -53,6 +53,7 @@ export const ru: Record<string, string> = {
   'listing.soldDone': 'Объявление отмечено проданным',
   'listing.open': 'Открыть объявление',
   'listing.demoImage': 'Фото появится после публикации',
+  'listing.noPhoto': 'Нет фото',
 
   'create.title': 'Разместить объявление',
   'create.categoryPlaceholder': 'Выберите категорию',
@@ -247,6 +248,7 @@ export const ru: Record<string, string> = {
   'errors.server.error': 'Внутренняя ошибка сервера. Попробуйте позже.',
   'errors.demo.unsupported': 'В демо-режиме админка недоступна.',
   'errors.network': 'Нет связи с сервером. Проверьте подключение.',
+  'errors.not_found': 'Запрос не найден.',
   'errors.default': 'Что-то пошло не так. Повторите попытку.',
 
   'toast.copied': 'Скопировано',

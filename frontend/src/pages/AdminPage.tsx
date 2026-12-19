@@ -508,6 +508,9 @@ export default function AdminPage() {
         <div className="admin-login">
           <h2>{t('admin.loginTitle')}</h2>
           <p className="muted">{t('admin.loginHint')}</p>
+          <p className="muted">
+            {currentMaxId ? t('admin.currentId', { id: currentMaxId }) : t('admin.unknownId')}
+          </p>
           {me && !me.role && me.maxUserId ? (
             <p className="sync-notice">{t('admin.noRights')}</p>
           ) : null}
