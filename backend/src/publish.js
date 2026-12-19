@@ -1,13 +1,12 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import {
   buildListingAttachments,
   buildListingText,
   publishMaxMessage,
-  uploadImage,
 } from './max.js';
-import { isPathInside } from './upload.js';
+import { loadListingMedia, uploadListingImages } from './listing-media.js';
 import { enqueueMaxToVk } from './queue.js';
+
+export { loadListingMedia };
 
 export async function loadListingForPublish(pool, listingId) {
   const result = await pool.query(
@@ -21,23 +20,6 @@ export async function loadListingForPublish(pool, listingId) {
     [listingId]
   );
   return result.rows[0] || null;
-}
-
-export async function loadListingMedia(pool, mediaDirectory, listingId) {
-  const result = await pool.query(
-    `SELECT m.id, m.file_path, m.mime_type, m.original_name
-     FROM listing_media lm
-     JOIN media_assets m ON m.id = lm.asset_id
-     WHERE lm.listing_id = $1
-     ORDER BY lm.position`,
-    [listingId]
-  );
-  return result.rows.map((row) => {
-    if (!isPathInside(mediaDirectory, row.file_path)) {
-      throw new Error('Stored media path is outside MEDIA_DIRECTORY');
-    }
-    return row;
-  });
 }
 
 export async function publishListingJob({ listingId, ctx, job }) {
@@ -57,20 +39,7 @@ export async function publishListingJob({ listingId, ctx, job }) {
   }
 
   try {
-    const media = await loadListingMedia(pool, config.mediaDirectory, listing.id);
-    const imageTokens = [];
-    for (const item of media.slice(0, 10)) {
-      const buffer = await fs.readFile(item.file_path);
-      imageTokens.push(
-        await uploadImage(
-          buffer,
-          path.basename(item.original_name || 'photo.jpg'),
-          item.mime_type,
-          config.botToken,
-          config.uploadUrl
-        )
-      );
-    }
+    const imageTokens = await uploadListingImages(pool, config, listing.id);
 
     const text = buildListingText({
       ...listing,

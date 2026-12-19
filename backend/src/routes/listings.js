@@ -86,12 +86,27 @@ export function registerListingRoutes(app, ctx) {
       );
       if (existing.rows.length) {
         const row = existing.rows[0];
-        if (row.status === 'pending' && !row.max_message_id && queue) {
+        const retryable =
+          (row.status === 'pending' || row.status === 'failed') &&
+          !row.max_message_id &&
+          !['rejected', 'hidden'].includes(row.moderation_status) &&
+          Boolean(queue);
+        if (retryable) {
           const categoryMode = await pool.query(
             'SELECT moderation_mode FROM categories WHERE code = $1',
             [row.category_code]
           );
-          if (categoryMode.rows[0]?.moderation_mode !== 'strict') {
+          const strictHold =
+            categoryMode.rows[0]?.moderation_mode === 'strict' && row.moderation_status !== 'approved';
+          if (!strictHold) {
+            if (row.status === 'failed') {
+              const reset = await pool.query(
+                `UPDATE listings SET status = 'pending', publish_error = NULL
+                 WHERE id = $1 AND status = 'failed' RETURNING status`,
+                [row.id]
+              );
+              if (reset.rows.length) row.status = 'pending';
+            }
             await enqueueListingPublish(queue, row.id);
           }
         }

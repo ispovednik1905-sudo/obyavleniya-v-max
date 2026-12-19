@@ -25,13 +25,16 @@ export function registerMediaRoutes(app, ctx) {
 
       const result = await pool.query(
         `SELECT m.id, m.user_id, m.file_path, m.mime_type,
-                (SELECT l.status FROM listing_media lm
-                   JOIN listings l ON l.id = lm.listing_id
-                  WHERE lm.asset_id = m.id ORDER BY lm.position LIMIT 1) AS listing_status,
-                (SELECT l.moderation_status FROM listing_media lm
-                   JOIN listings l ON l.id = lm.listing_id
-                  WHERE lm.asset_id = m.id ORDER BY lm.position LIMIT 1) AS listing_moderation
+                l.status AS listing_status, l.moderation_status AS listing_moderation
          FROM media_assets m
+         LEFT JOIN LATERAL (
+           SELECT linked.status, linked.moderation_status
+           FROM listing_media lm
+           JOIN listings linked ON linked.id = lm.listing_id
+           WHERE lm.asset_id = m.id
+           ORDER BY lm.position
+           LIMIT 1
+         ) l ON TRUE
          WHERE m.id = $1`,
         [assetId]
       );

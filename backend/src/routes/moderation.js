@@ -59,7 +59,13 @@ export function registerModerationRoutes(app, ctx) {
       );
 
       let publishQueued = false;
-      if (listing.status === 'pending' && !listing.max_message_id && queue) {
+      if ((listing.status === 'pending' || listing.status === 'failed') && !listing.max_message_id && queue) {
+        if (listing.status === 'failed') {
+          await pool.query(
+            "UPDATE listings SET status = 'pending', publish_error = NULL WHERE id = $1 AND status = 'failed'",
+            [listing.id]
+          );
+        }
         await enqueueListingPublish(queue, listing.id);
         publishQueued = true;
       }

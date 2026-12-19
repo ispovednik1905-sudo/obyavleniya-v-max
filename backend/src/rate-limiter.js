@@ -6,15 +6,27 @@ export { sleep };
 
 export function createSlidingWindowLimiter({ limit, windowMs, now = Date.now }) {
   const hits = new Map();
+  let lastSweep = 0;
 
   function prune(key, timestamp) {
     const existing = hits.get(key) || [];
     return existing.filter((hit) => timestamp - hit < windowMs);
   }
 
+  function sweep(timestamp) {
+    if (timestamp - lastSweep < windowMs) return;
+    lastSweep = timestamp;
+    for (const [key, stamps] of hits.entries()) {
+      const recent = stamps.filter((stamp) => timestamp - stamp < windowMs);
+      if (recent.length) hits.set(key, recent);
+      else hits.delete(key);
+    }
+  }
+
   return {
     allow(key, cost = 1) {
       const timestamp = now();
+      sweep(timestamp);
       const recent = prune(key, timestamp);
       if (recent.length + cost > limit) {
         hits.set(key, recent);

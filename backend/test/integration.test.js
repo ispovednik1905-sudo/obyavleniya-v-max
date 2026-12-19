@@ -208,14 +208,20 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     assert.equal(card.seller.id, '42');
     assert.ok(!('max_message_id' in card));
     assert.ok(!('image_tokens' in card));
+
+    const sellerPage = await app.inject({ method: 'GET', url: '/api/sellers/42?limit=1' });
+    assert.equal(sellerPage.statusCode, 200);
+    assert.ok(sellerPage.json().total >= 1);
+    assert.ok(sellerPage.json().listings.length <= 1);
   });
 
   await t.test('MAX failures mark the listing as failed after the final attempt', async () => {
+    const failedPayload = createPayload();
     const created = await app.inject({
       method: 'POST',
       url: '/api/listings',
       headers: { 'x-max-init-data': user42 },
-      payload: createPayload(),
+      payload: failedPayload,
     });
     const failedId = created.json().id;
     globalThis.fetch = async () => new Response(JSON.stringify({ code: 'server.error' }), { status: 500 });
@@ -230,6 +236,18 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     assert.equal(row.rows[0].status, 'failed');
     assert.ok(row.rows[0].publish_error);
     globalThis.fetch = originalFetch;
+
+    const retry = await app.inject({
+      method: 'POST',
+      url: '/api/listings',
+      headers: { 'x-max-init-data': user42 },
+      payload: failedPayload,
+    });
+    assert.equal(retry.statusCode, 200);
+    assert.equal(retry.json().status, 'pending');
+    const retried = await pool.query('SELECT status, publish_error FROM listings WHERE id = $1', [failedId]);
+    assert.equal(retried.rows[0].status, 'pending');
+    assert.equal(retried.rows[0].publish_error, null);
   });
 
   await t.test('moderation rejects forbidden listings without queueing publication', async () => {
@@ -333,9 +351,10 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     const secrets = createSecrets({ keyBase64: TEST_SECRETS_KEY });
     await pool.query(
       `INSERT INTO vk_groups (vk_group_id, name, confirmation_code, callback_secret_encrypted, enabled)
-       VALUES (1001, 'First', 'cf-1', NULL, TRUE),
-              (1002, 'Second', 'cf-2', NULL, TRUE),
-              (1003, 'Secret', 'cf-3', $1, TRUE)`,
+       VALUES (1001, 'First', 'cf-1', $1, TRUE),
+              (1002, 'Second', 'cf-2', $1, TRUE),
+              (1003, 'Secret', 'cf-3', $1, TRUE),
+              (1004, 'NoSecret', 'cf-4', NULL, TRUE)`,
       [secrets.encrypt('super-secret')]
     );
     await pool.query(
@@ -365,11 +384,25 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
       from_id: 321,
       text: '#объявление Продам телефон',
     };
+
+    const noSecret = await app.inject({
+      method: 'POST',
+      url: '/api/webhook/vk',
+      payload: { type: 'wall_post_new', group_id: 1004, event_id: 'evt-0', object: post },
+    });
+    assert.equal(noSecret.statusCode, 503);
+
     const before = jobs.filter((job) => job.name === 'vk_to_max').length;
     const event = await app.inject({
       method: 'POST',
       url: '/api/webhook/vk',
-      payload: { type: 'wall_post_new', group_id: 1001, event_id: 'evt-1', object: post },
+      payload: {
+        type: 'wall_post_new',
+        group_id: 1001,
+        event_id: 'evt-1',
+        secret: 'super-secret',
+        object: post,
+      },
     });
     assert.equal(event.statusCode, 200);
     assert.equal(jobs.filter((job) => job.name === 'vk_to_max').length, before + 1);
@@ -377,7 +410,13 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     const duplicate = await app.inject({
       method: 'POST',
       url: '/api/webhook/vk',
-      payload: { type: 'wall_post_new', group_id: 1001, event_id: 'evt-1', object: post },
+      payload: {
+        type: 'wall_post_new',
+        group_id: 1001,
+        event_id: 'evt-1',
+        secret: 'super-secret',
+        object: post,
+      },
     });
     assert.equal(duplicate.statusCode, 200);
     assert.equal(jobs.filter((job) => job.name === 'vk_to_max').length, before + 1);
@@ -389,6 +428,7 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
         type: 'wall_post_new',
         group_id: 1002,
         event_id: 'evt-1',
+        secret: 'super-secret',
         object: { ...post, id: 502, owner_id: -1002, from_id: 322 },
       },
     });
@@ -441,5 +481,22 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     });
     assert.equal(role.statusCode, 200);
     assert.equal(role.json().role, 'moderator');
+
+    const addAdmin = await app.inject({
+      method: 'POST',
+      url: '/api/admin/users',
+      headers: { authorization: 'Bearer admin-token' },
+      payload: { maxUserId: '88', role: 'admin' },
+    });
+    assert.equal(addAdmin.statusCode, 201);
+
+    const demoteLastAdmin = await app.inject({
+      method: 'POST',
+      url: '/api/admin/users',
+      headers: { authorization: 'Bearer admin-token' },
+      payload: { maxUserId: '88', role: 'moderator' },
+    });
+    assert.equal(demoteLastAdmin.statusCode, 409);
+    assert.equal(demoteLastAdmin.json().code, 'admin_user.last_admin');
   });
 });

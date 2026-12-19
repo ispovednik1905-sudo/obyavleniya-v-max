@@ -19,6 +19,9 @@ jobs:
     name: Deploy to kilocloud.online
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' &&
       vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -47,16 +50,7 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
 
-      - name: Upload static files
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-        run: |
-          rsync -az --delete \
-            -e "ssh -i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes" \
-            frontend-dist/ "$DEPLOY_USER@$DEPLOY_HOST:/var/www/obyavleniya-max/"
-
-      - name: Run migrations and restart services
+      - name: Build, migrate and restart backend
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
@@ -66,9 +60,18 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd /opt/obyavleniya-max && git pull --ff-only && IMAGE_TAG=$IMAGE_TAG docker compose --profile tools run --rm migrate && IMAGE_TAG=$IMAGE_TAG docker compose up -d --build"
+            "set -e; cd /opt/obyavleniya-max; git fetch origin main; git merge-base --is-ancestor '$IMAGE_TAG' origin/main; git checkout -f '$IMAGE_TAG'; IMAGE_TAG='$IMAGE_TAG' docker compose build; IMAGE_TAG='$IMAGE_TAG' docker compose stop api worker || true; IMAGE_TAG='$IMAGE_TAG' docker compose --profile tools run --rm migrate; IMAGE_TAG='$IMAGE_TAG' docker compose up -d --build; for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1:3001/api/ready; then exit 0; fi; sleep 2; done; echo 'readiness check failed' >&2; exit 1"
 
-      - name: Smoke test readiness
+      - name: Upload static files
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          rsync -az --delete \
+            -e "ssh -i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes" \
+            frontend-dist/ "$DEPLOY_USER@$DEPLOY_HOST:/var/www/obyavleniya-max/"
+
+      - name: Smoke test public readiness
         run: |
           for attempt in $(seq 1 30); do
             if curl -fsS https://kilocloud.online/api/ready; then
@@ -76,5 +79,5 @@ jobs:
             fi
             sleep 2
           done
-          echo "Readiness check failed after 60s" >&2
+          echo "Public readiness check failed after 60s" >&2
           exit 1

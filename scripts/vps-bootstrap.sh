@@ -91,4 +91,5 @@ fi
 
 log "done"
 log "next: clone the repository into ${APP_DIR}, create .env (chmod 600), install nginx vhost and issue the certificate"
+log "after clone create media dir: install -d -m 0755 -o 1000 -g 1000 ${APP_DIR}/data/media"
 log "this script never modifies taxi-max-backend, taxi_max or taxi-max.conf"

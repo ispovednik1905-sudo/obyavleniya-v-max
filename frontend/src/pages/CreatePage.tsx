@@ -167,6 +167,8 @@ export default function CreatePage({ onOpenPrivacy }: { onOpenPrivacy: () => voi
       }
       if (status.moderation_status === 'rejected') {
         setError(t('errors.listing.rejected'));
+      } else if (status.status === 'failed') {
+        setError(t('create.failedRetry'));
       } else {
         setError(t('create.failed'));
       }

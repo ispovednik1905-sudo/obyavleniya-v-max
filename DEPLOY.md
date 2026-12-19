@@ -41,9 +41,8 @@ sudo -u deploy git clone <repo-url> /opt/obyavleniya-max
 cd /opt/obyavleniya-max
 sudo -u deploy touch .env
 sudo chmod 600 .env
-sudo -u deploy mkdir -p data/media
-# контейнер работает от пользователя node (uid 1000); владелец deploy обычно тоже 1000
-id -u deploy
+# контейнер работает от пользователя node (uid/gid 1000) и пишет в этот каталог
+sudo install -d -m 0755 -o 1000 -g 1000 /opt/obyavleniya-max/data/media
 ```
 
 ### 2.3. nginx и Let's Encrypt
@@ -54,21 +53,28 @@ id -u deploy
 sudo tar -czf /root/nginx-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz /etc/nginx
 ```
 
-Установить vhost и выпустить сертификат (сначала сертификат, потом reload,
-иначе `nginx -t` упадёт из-за отсутствующих файлов):
+Порядок первого выпуска сертификата: сначала HTTP-only vhost, затем certbot,
+и только потом полный vhost с TLS (иначе `nginx -t` упадёт из-за отсутствующих
+файлов сертификата).
 
 ```bash
-sudo cp infra/nginx/kilocloud.online.conf /etc/nginx/sites-available/kilocloud.online.conf
+# 1. HTTP-only: ACME-челлендж и редирект, без ssl_* директив
+sudo cp infra/nginx/kilocloud.online.http.conf /etc/nginx/sites-available/kilocloud.online.conf
 sudo ln -sf /etc/nginx/sites-available/kilocloud.online.conf /etc/nginx/sites-enabled/kilocloud.online.conf
+sudo nginx -t && sudo systemctl reload nginx
 
+# 2. Выпуск сертификата через webroot (nginx уже отдаёт /.well-known/acme-challenge/)
 sudo certbot certonly --webroot -w /var/www/certbot \
   -d kilocloud.online -d www.kilocloud.online
 
+# 3. Полный vhost с TLS
+sudo cp infra/nginx/kilocloud.online.conf /etc/nginx/sites-available/kilocloud.online.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
 `default_server` / `kilocloud.ru` не менять. ACME-челлендж обслуживается по HTTP
-**до** редиректа на HTTPS.
+**до** редиректа на HTTPS. Для продления достаточно `certbot renew` (webroot
+`/var/www/certbot` уже доступен на 80 порту).
 
 ### 2.4. `.env`
 
@@ -87,7 +93,7 @@ ADMIN_TOKEN=<openssl rand -hex 32>
 SECRETS_KEY=<openssl rand -base64 32>
 SECRETS_KEY_VERSION=1
 CORS_ORIGINS=https://kilocloud.online
-TRUST_PROXY=true
+TRUST_PROXY=1
 PRIVACY_VERSION=2026-12-01
 SYNC_ENABLED=false
 IMAGE_TAG=dev
@@ -96,6 +102,9 @@ IMAGE_TAG=dev
 `NODE_ENV=production` требует заполненных `MAX_BOT_TOKEN`, `MAX_BOT_USERNAME`, `PUBLISH_CHAT_ID`, `MINI_APP_URL`, `ADMIN_TOKEN`, `CORS_ORIGINS`; без них `api` завершится с ошибкой конфигурации. Для промежуточного инфраструктурного smoke до получения токенов допускается `NODE_ENV=staging` (dev-auth выключен, публикация недоступна).
 
 Compose сам подставляет `DATABASE_URL`, `REDIS_URL`, `MEDIA_DIRECTORY`, `TZ`.
+`TRUST_PROXY=1` означает «доверять ровно одному прокси» (nginx на этом же хосте);
+nginx перезаписывает `X-Forwarded-For` значением `$remote_addr`, поэтому клиент не может
+подделать IP для rate limit и логов. `TRUST_PROXY=true` в production не использовать.
 `POSTGRES_PASSWORD` должен быть URL-безопасным (латиница, цифры, `-`, `_`), потому что
 он попадает в `DATABASE_URL`. Полный список переменных — `.env.example`.
 
@@ -107,6 +116,10 @@ sudo -u deploy docker compose build
 sudo -u deploy docker compose up -d postgres redis
 sudo -u deploy IMAGE_TAG=dev docker compose --profile tools run --rm migrate
 sudo -u deploy IMAGE_TAG=dev docker compose up -d
+for i in $(seq 1 30); do
+  curl -fsS http://127.0.0.1:3001/api/ready && break
+  sleep 2
+done
 sudo -u deploy docker compose ps
 curl -fsS http://127.0.0.1:3001/api/health
 curl -fsS http://127.0.0.1:3001/api/ready
@@ -159,7 +172,7 @@ Repository → Settings → Secrets and variables → Actions.
 После настройки ключей отключить вход root по паролю (`PasswordAuthentication no`,
 `PermitRootLogin prohibit-password`) и ротировать старый root-пароль.
 
-### 2.8. Превращение каталога в git-клон (перед включением CI)
+### 3.1. Превращение каталога в git-клон (перед включением CI)
 
 Если код на сервер попал архивом, а не `git clone`, один раз выполните:
 
@@ -172,20 +185,34 @@ sudo -u deploy git checkout -f -B main origin/main
 ```
 
 `.env` и `data/media` не затрагиваются (они в `.gitignore`). После этого
-`deploy.yml` сможет делать `git pull --ff-only`. Требуется, чтобы коммит с
-production-кодом уже был в `origin/main`.
+`deploy.yml` сможет делать `git fetch origin main`, проверять предка и
+`git checkout -f <head_sha>`. Требуется, чтобы коммит с production-кодом уже был
+в `origin/main`.
 
 ## 4. Как идёт деплой
 
 1. PR → `ci.yml`: lint, typecheck, миграции на `obyavleniya_test`, тесты, сборка фронта,
    артефакт `frontend-dist`.
-2. Merge в `main` → `deploy.yml` (только при `DEPLOY_ENABLED == 'true'`):
-   checkout `head_sha` CI-рана, скачивание `frontend-dist`, `rsync --delete` в
-   `/var/www/obyavleniya-max`, затем по SSH:
-   `git pull --ff-only` → `migrate` → `docker compose up -d --build` с `IMAGE_TAG=<sha>`.
-3. Smoke: `https://kilocloud.online/api/ready`, до 60 секунд; ошибка — деплой красный.
+2. Merge в `main` → `deploy.yml` запускается только при одновременном выполнении:
+   `workflow_run.conclusion == 'success'`, `workflow_run.event == 'push'`,
+   `head_repository.full_name == github.repository`, `head_branch == 'main'`,
+   `DEPLOY_ENABLED == 'true'`. Это защищает от деплоя fork/PR-коммитов.
+3. Runner делает checkout `head_sha` того же CI-рана и скачивает его артефакт
+   `frontend-dist`; статика пока не заливается.
+4. По SSH на сервере:
+   `git fetch origin main` → `git merge-base --is-ancestor <sha> origin/main`
+   (деплой только предка `origin/main`) → `git checkout -f <sha>` →
+   `docker compose build` (новый образ до остановки старого) →
+   `docker compose stop api worker` → `migrate` → `docker compose up -d --build` →
+   ожидание `http://127.0.0.1:3001/api/ready` до 60 секунд.
+5. Только после успешного readiness — `rsync -az --delete frontend-dist/`
+   в `/var/www/obyavleniya-max`.
+6. Smoke: `https://kilocloud.online/api/ready`, до 60 секунд; ошибка — деплой красный.
 
-Ошибка миграции останавливает деплой до перезапуска сервисов.
+Ошибка проверки предка или сборки останавливает деплой до остановки сервисов.
+Ошибка миграции оставляет `api`/`worker` остановленными, а статику — не обновлённой:
+сайт остаётся недоступным до ручного исправления или отката. Миграции аддитивные,
+кроме `004` (PK webhook) и `009` (удаление legacy-колонок).
 
 ## 5. Защита `main`
 
@@ -199,7 +226,7 @@ Settings → Branches → Add branch protection rule для `main`:
 
 ## 6. Откат
 
-Backend (предыдущий успешный SHA):
+Backend (предыдущий успешный SHA, если образ ещё существует):
 
 ```bash
 cd /opt/obyavleniya-max
@@ -210,21 +237,43 @@ sudo -u deploy IMAGE_TAG=<prev-sha> docker compose up -d
 
 ```bash
 cd /opt/obyavleniya-max
-sudo -u deploy git fetch --all
-sudo -u deploy git checkout <prev-sha>
+sudo -u deploy git fetch origin main
+sudo -u deploy git checkout -f <prev-sha>
 sudo -u deploy IMAGE_TAG=<prev-sha> docker compose up -d --build
-sudo -u deploy git checkout main
 ```
 
 Статика: перезапустить предыдущий успешный `deploy` run в GitHub Actions
 (он развернёт `frontend-dist` из своего CI-рана).
 
-БД: миграции аддитивные; при необходимости восстановить `pg_dump`:
+### 6.1. Откат через миграцию 009
+
+`009_cleanup_legacy_columns` удаляет legacy-колонки (`listings.category`,
+`listings.subcategory`, `listings.username`, `first_name`, `photo_url`,
+`image_tokens`, `media_assets.max_token`). Старый образ, собранный до `009`,
+обращается к ним и после её применения работать не будет.
+
+Поэтому откат на SHA, где `009` ещё не применена, требует восстановления БД
+из `pg_dump`, сделанного до деплоя:
 
 ```bash
+# 1. Остановить сервисы
+cd /opt/obyavleniya-max
+sudo -u deploy docker compose stop api worker
+
+# 2. Восстановить дамп, снятый до миграции 009
 gunzip -c /var/backups/obyavleniya-max/db-<timestamp>.sql.gz \
   | sudo -u deploy docker compose exec -T postgres psql -U ads_user -d obyavleniya_max
+
+# 3. Поднять старый образ
+sudo -u deploy git checkout -f <prev-sha>
+sudo -u deploy IMAGE_TAG=<prev-sha> docker compose up -d --build
 ```
+
+Если откат не нужен, `009` можно отложить: `MIGRATE_SKIP_CLEANUP=true` в окружении
+команды `migrate` (см. раздел 7). Это оставляет БД совместимой со старыми образами.
+
+Откат на образ до `004` (PK webhook) также требует восстановления схемы: вернуть PK
+`(provider, provider_event_id)` вручную или восстановить `pg_dump`.
 
 Хранить последние 5 тегов образов (`docker image prune` с фильтром по возрасту, не `-a`).
 
@@ -237,7 +286,17 @@ sudo -u deploy IMAGE_TAG=<sha> docker compose --profile tools run --rm migrate
 sudo -u deploy docker compose run --rm migrate npm run migrate:dry -w backend
 ```
 
-`MIGRATE_SKIP_CLEANUP=true` пропускает миграцию `009_cleanup_legacy_columns`.
+`MIGRATE_SKIP_CLEANUP=true` пропускает только `009_cleanup_legacy_columns`
+(остальные миграции, включая `010_review_fixes`, применяются как обычно). Это нужно,
+пока старый образ ещё может откатываться: `009` удаляет legacy-колонки. Пример:
+
+```bash
+sudo -u deploy IMAGE_TAG=<sha> docker compose --profile tools run --rm \
+  -e MIGRATE_SKIP_CLEANUP=true migrate
+```
+
+После стабилизации запустить миграции без флага, чтобы `009` применилась.
+Перед `009` обязательно снять `pg_dump` (бэкап-таймер или вручную).
 
 ## 8. Диагностика
 

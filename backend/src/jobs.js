@@ -10,7 +10,13 @@ import {
   syncVkPostToMax,
   buildVkText,
 } from './sync-platforms.js';
-import { deleteMaxMessage, editMaxMessage } from './max.js';
+import {
+  buildListingAttachments,
+  buildListingText,
+  deleteMaxMessage,
+  editMaxMessage,
+} from './max.js';
+import { uploadListingImages } from './listing-media.js';
 import { backendMessages } from './i18n/ru.js';
 import { isPathInside } from './upload.js';
 import { JOB_NAMES } from './queue.js';
@@ -48,6 +54,24 @@ async function completeWebhookEvent(pool, job, status) {
   );
 }
 
+async function loadVkPostsForListing(pool, maxMessageId, maxChatId) {
+  if (!maxMessageId) return [];
+  const result = await pool.query(
+    `SELECT r.id AS rule_id, sm.target_chat_id AS vk_group_id, sm.target_message_id AS post_id
+     FROM synced_messages sm
+     LEFT JOIN sync_rules r
+       ON r.vk_group_id::text = sm.target_chat_id
+      AND r.max_chat_id = sm.source_chat_id
+     WHERE sm.source_platform = 'max'
+       AND sm.source_message_id = $1
+       AND sm.source_chat_id = $2
+       AND sm.target_platform = 'vk'
+     ORDER BY sm.target_chat_id`,
+    [String(maxMessageId), String(maxChatId)]
+  );
+  return result.rows;
+}
+
 async function handleMaxToVk(job, ctx) {
   const { pool, config, secrets, vk } = ctx;
   const ruleResult = await pool.query('SELECT * FROM sync_rules WHERE id = $1 AND enabled = TRUE', [
@@ -59,6 +83,17 @@ async function handleMaxToVk(job, ctx) {
 
   try {
     const result = await syncListingToVk(job.data.listingId, rule, { pool, config, secrets, vk });
+    if (result.skipped) {
+      await recordSyncLog(pool, {
+        ruleId: rule.id,
+        sourcePlatform: 'max',
+        sourceId: String(job.data.listingId),
+        targetPlatform: 'vk',
+        status: 'skipped',
+        errorMessage: result.skipped,
+      });
+      return result;
+    }
     await recordSyncLog(pool, {
       ruleId: rule.id,
       sourcePlatform: 'max',
@@ -154,34 +189,44 @@ async function handleMarkSold(job, ctx) {
   if (!listing) return { skipped: 'missing' };
   if (!listing.max_message_id) return { skipped: 'not_published' };
 
-  const soldText = backendMessages.post.soldText(listing.title);
+  const listingView = {
+    ...listing,
+    category_label: listing.category_label || listing.category_code || '',
+  };
+  const imageTokens = await uploadListingImages(pool, config, listing.id);
+  const attachments = buildListingAttachments({
+    imageTokens,
+    botUsername: config.botUsername,
+    sellerId: listing.user_id,
+  });
   await editMaxMessage(
-    { messageId: listing.max_message_id, text: soldText, chatId: config.publishChatId },
+    {
+      messageId: listing.max_message_id,
+      text: backendMessages.post.soldText(buildListingText(listingView)),
+      attachments,
+      chatId: config.publishChatId,
+    },
     config.botToken,
     config.messagesUrl
   );
 
-  if (listing.vk_post_id && config.syncEnabled) {
-    const ruleResult = await pool.query(
-      `SELECT id, vk_group_id FROM sync_rules
-       WHERE max_chat_id = $1 AND enabled = TRUE AND direction IN ('max_to_vk', 'both')`,
-      [String(config.publishChatId)]
+  if (config.syncEnabled) {
+    const vkText = backendMessages.post.soldText(buildVkText(listingView));
+    const posts = await loadVkPostsForListing(
+      pool,
+      listing.max_message_id,
+      config.publishChatId
     );
-    for (const rule of ruleResult.rows) {
+    for (const post of posts) {
       try {
-        await editVkPost(
-          { pool, config, secrets, vk },
-          rule.vk_group_id,
-          listing.vk_post_id,
-          backendMessages.post.soldText(buildVkText({ ...listing, category_label: listing.category_label || '' }))
-        );
+        await editVkPost({ pool, config, secrets, vk }, post.vk_group_id, post.post_id, vkText);
       } catch (error) {
         await recordSyncLog(pool, {
-          ruleId: rule.id,
+          ruleId: post.rule_id,
           sourcePlatform: 'max',
-          sourceId: listing.max_message_id,
+          sourceId: String(listing.max_message_id),
           targetPlatform: 'vk',
-          targetId: listing.vk_post_id,
+          targetId: post.post_id,
           status: 'error',
           errorMessage: safeError(error),
         });
@@ -209,22 +254,22 @@ async function handleHideListing(job, ctx) {
         });
       }
     );
-  }
-  if (listing.vk_post_id) {
-    const ruleResult = await pool.query(
-      `SELECT id, vk_group_id FROM sync_rules WHERE max_chat_id = $1 AND enabled = TRUE`,
-      [String(config.publishChatId)]
+
+    const posts = await loadVkPostsForListing(
+      pool,
+      listing.max_message_id,
+      config.publishChatId
     );
-    for (const rule of ruleResult.rows) {
+    for (const post of posts) {
       try {
-        await deleteVkPost({ pool, config, secrets, vk }, rule.vk_group_id, listing.vk_post_id);
+        await deleteVkPost({ pool, config, secrets, vk }, post.vk_group_id, post.post_id);
       } catch (error) {
         await recordSyncLog(pool, {
-          ruleId: rule.id,
+          ruleId: post.rule_id,
           sourcePlatform: 'max',
-          sourceId: listing.max_message_id || String(listing.id),
+          sourceId: String(listing.max_message_id),
           targetPlatform: 'vk',
-          targetId: listing.vk_post_id,
+          targetId: post.post_id,
           status: 'error',
           errorMessage: `hide: ${safeError(error)}`,
         });

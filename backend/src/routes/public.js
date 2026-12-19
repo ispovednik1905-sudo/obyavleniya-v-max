@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import { appErrors } from '../errors.js';
 import { LISTING_SELECT, mapListingDetail, mapListingRow } from '../listing-view.js';
@@ -64,7 +65,7 @@ export function registerPublicRoutes(app, ctx) {
       failed.push('redis');
     }
     try {
-      await fs.access(config.mediaDirectory);
+      await fs.access(config.mediaDirectory, fsConstants.W_OK);
     } catch {
       failed.push('media');
     }
@@ -184,6 +185,14 @@ export function registerPublicRoutes(app, ctx) {
           properties: { userId: { type: 'string', pattern: '^\\d{1,30}$' } },
           required: ['userId'],
         },
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            page: { type: 'integer', minimum: 1, maximum: 10000 },
+            limit: { type: 'integer', minimum: 1, maximum: 100 },
+          },
+        },
       },
     },
     async (request, reply) => {
@@ -193,10 +202,22 @@ export function registerPublicRoutes(app, ctx) {
       if (!seller) {
         return reply.code(404).send({ code: 'seller.not_found', message: 'Seller not found' });
       }
+      const page = request.query.page === undefined ? 1 : Number(request.query.page);
+      const limit = request.query.limit === undefined ? 100 : Number(request.query.limit);
+      if (!Number.isInteger(page) || page < 1 || page > 10_000) {
+        throw appErrors.validation('Invalid page');
+      }
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw appErrors.validation('Invalid limit');
+      }
       const viewer = await auth.optional(request);
       const isOwner = viewer?.maxUser.id === userId;
       const filter = isOwner ? 'WHERE l.user_id = $1' : `WHERE l.user_id = $1 AND ${VISIBLE_CONDITION}`;
-      const listings = await pool.query(`${LISTING_SELECT} ${filter} ORDER BY l.created_at DESC`, [userId]);
+      const total = await pool.query(`SELECT COUNT(*) FROM listings l ${filter}`, [userId]);
+      const listings = await pool.query(
+        `${LISTING_SELECT} ${filter} ORDER BY l.created_at DESC LIMIT $2 OFFSET $3`,
+        [userId, limit, (page - 1) * limit]
+      );
       return {
         seller: {
           id: seller.user_id,
@@ -205,6 +226,9 @@ export function registerPublicRoutes(app, ctx) {
           photo_url: seller.photo_url || null,
         },
         listings: listings.rows.map(mapListingRow),
+        total: Number(total.rows[0].count),
+        page,
+        limit,
         is_owner: Boolean(isOwner),
       };
     }

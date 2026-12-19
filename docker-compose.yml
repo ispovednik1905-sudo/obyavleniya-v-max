@@ -11,7 +11,7 @@ x-backend-environment: &backend-environment
   DATABASE_URL: postgres://ads_user:${POSTGRES_PASSWORD}@postgres:5432/obyavleniya_max
   REDIS_URL: redis://redis:6379
   MEDIA_DIRECTORY: /data/media
-  TRUST_PROXY: "true"
+  TRUST_PROXY: "1"
   TZ: Europe/Moscow
 
 services:

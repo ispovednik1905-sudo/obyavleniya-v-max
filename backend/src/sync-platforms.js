@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { uploadImage, publishMaxMessage } from './max.js';
 import { backendMessages } from './i18n/ru.js';
-import { isPathInside } from './upload.js';
+import { loadListingMedia, mimeToExtension } from './listing-media.js';
 import { VK_IMAGE_BYTES_LIMIT } from './vk.js';
 
 export function matchesHashtag(text, hashtag) {
@@ -54,23 +54,6 @@ export function buildVkText(listing) {
   ].join('\n');
 }
 
-async function loadListingMedia(pool, mediaDirectory, listingId) {
-  const result = await pool.query(
-    `SELECT m.id, m.file_path, m.mime_type, m.original_name
-     FROM listing_media lm
-     JOIN media_assets m ON m.id = lm.asset_id
-     WHERE lm.listing_id = $1
-     ORDER BY lm.position`,
-    [listingId]
-  );
-  return result.rows.map((row) => {
-    if (!isPathInside(mediaDirectory, row.file_path)) {
-      throw new Error('Stored media path is outside MEDIA_DIRECTORY');
-    }
-    return row;
-  });
-}
-
 export async function syncListingToVk(listingId, rule, ctx) {
   const { pool, config, secrets, vk } = ctx;
   const result = await pool.query(
@@ -102,10 +85,17 @@ export async function syncListingToVk(listingId, rule, ctx) {
 
   const credentials = await resolveVkCredentials(pool, config, secrets, rule.vk_group_id);
   if (!credentials.token) throw new Error('VK access token is not configured for this community');
+  if (
+    listing.status !== 'published' ||
+    listing.moderation_status === 'rejected' ||
+    listing.moderation_status === 'hidden'
+  ) {
+    return { skipped: 'moderation_blocked' };
+  }
 
   const media = await loadListingMedia(pool, config.mediaDirectory, listing.id);
   const attachments = [];
-  for (const item of media.slice(0, 10)) {
+  for (const item of media) {
     const buffer = await fs.readFile(item.file_path);
     attachments.push(
       await vk.uploadWallPhoto(
@@ -116,6 +106,20 @@ export async function syncListingToVk(listingId, rule, ctx) {
         credentials.token
       )
     );
+  }
+
+  const guard = await pool.query(
+    'SELECT status, moderation_status FROM listings WHERE id = $1',
+    [listing.id]
+  );
+  const current = guard.rows[0];
+  if (
+    !current ||
+    current.status !== 'published' ||
+    current.moderation_status === 'rejected' ||
+    current.moderation_status === 'hidden'
+  ) {
+    return { skipped: 'moderation_blocked' };
   }
 
   const post = await vk.call(
@@ -174,7 +178,7 @@ export async function syncVkPostToMax(post, rule, ctx) {
     if (!url) continue;
     const { buffer, mimeType } = await vk.downloadImage(url);
     if (buffer.length > VK_IMAGE_BYTES_LIMIT) throw new Error('VK image exceeds 10 MB limit');
-    const extension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const extension = mimeToExtension(mimeType);
     const token = await uploadImage(
       buffer,
       `vk-${postId}-${index}.${extension}`,

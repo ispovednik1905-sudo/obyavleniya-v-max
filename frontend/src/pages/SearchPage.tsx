@@ -5,6 +5,10 @@ import type { Category, Listing } from '../types';
 import ListingCard from './ListingCard';
 import { ListingSkeletonList } from '../components/Skeleton';
 
+function isAbortError(cause: unknown): boolean {
+  return (cause as { name?: string } | null)?.name === 'AbortError';
+}
+
 export default function SearchPage({ onOpenListing }: { onOpenListing: (id: number) => void }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryCode, setCategoryCode] = useState('');
@@ -13,13 +17,15 @@ export default function SearchPage({ onOpenListing }: { onOpenListing: (id: numb
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
+  const [debouncedMinPrice, setDebouncedMinPrice] = useState('');
+  const [debouncedMaxPrice, setDebouncedMaxPrice] = useState('');
   const [listings, setListings] = useState<Listing[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const requestSequence = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     getCategories()
@@ -32,40 +38,56 @@ export default function SearchPage({ onOpenListing }: { onOpenListing: (id: numb
     return () => window.clearTimeout(timer);
   }, [search]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedMinPrice(minPrice), 400);
+    return () => window.clearTimeout(timer);
+  }, [minPrice]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedMaxPrice(maxPrice), 400);
+    return () => window.clearTimeout(timer);
+  }, [maxPrice]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   const load = useCallback(
     async (nextPage: number, append: boolean) => {
-      const sequence = requestSequence.current + 1;
-      requestSequence.current = sequence;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
       try {
-        const data = await getListings({
-          page: nextPage,
-          limit: 20,
-          categoryCode: categoryCode || undefined,
-          subcategoryCode: subcategoryCode || undefined,
-          search: debouncedSearch.trim() || undefined,
-          minPrice: minPrice ? Number(minPrice) : undefined,
-          maxPrice: maxPrice ? Number(maxPrice) : undefined,
-        });
-        if (sequence !== requestSequence.current) return;
+        const data = await getListings(
+          {
+            page: nextPage,
+            limit: 20,
+            categoryCode: categoryCode || undefined,
+            subcategoryCode: subcategoryCode || undefined,
+            search: debouncedSearch.trim() || undefined,
+            minPrice: debouncedMinPrice ? Number(debouncedMinPrice) : undefined,
+            maxPrice: debouncedMaxPrice ? Number(debouncedMaxPrice) : undefined,
+          },
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
         setListings((current) => (append ? [...current, ...data.listings] : data.listings));
         setTotal(data.total);
         setPage(nextPage);
       } catch (cause) {
-        if (sequence !== requestSequence.current) return;
+        if (controller.signal.aborted || isAbortError(cause)) return;
         setListings([]);
         setTotal(0);
         setError(localizeError(cause, 'search.error'));
       } finally {
-        if (sequence === requestSequence.current) {
+        if (abortRef.current === controller) {
           setLoading(false);
           setLoadingMore(false);
         }
       }
     },
-    [categoryCode, subcategoryCode, debouncedSearch, minPrice, maxPrice]
+    [categoryCode, subcategoryCode, debouncedSearch, debouncedMinPrice, debouncedMaxPrice]
   );
 
   useEffect(() => {

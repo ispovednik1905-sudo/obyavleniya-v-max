@@ -552,12 +552,37 @@ export function registerAdminRoutes(app, ctx) {
   app.post('/api/admin/users', { schema: { body: adminUserBodySchema } }, async (request, reply) => {
     const authInfo = await admin(request);
     const body = request.body;
-    const result = await pool.query(
-      `INSERT INTO admin_users (max_user_id, role, added_by) VALUES ($1, $2, $3)
-       ON CONFLICT (max_user_id) DO UPDATE SET role = EXCLUDED.role
-       RETURNING *`,
-      [body.maxUserId, body.role, authInfo.maxUserId || 'admin-token']
-    );
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('admin_users_roles'))");
+      const existing = await client.query('SELECT role FROM admin_users WHERE max_user_id = $1', [
+        body.maxUserId,
+      ]);
+      if (existing.rows[0]?.role === 'admin' && body.role !== 'admin') {
+        const admins = await client.query("SELECT COUNT(*)::int AS count FROM admin_users WHERE role = 'admin'");
+        if (Number(admins.rows[0].count) <= 1) {
+          await client.query('ROLLBACK');
+          return reply.code(409).send({
+            code: 'admin_user.last_admin',
+            message: 'Cannot demote the last administrator',
+          });
+        }
+      }
+      result = await client.query(
+        `INSERT INTO admin_users (max_user_id, role, added_by) VALUES ($1, $2, $3)
+         ON CONFLICT (max_user_id) DO UPDATE SET role = EXCLUDED.role
+         RETURNING *`,
+        [body.maxUserId, body.role, authInfo.maxUserId || 'admin-token']
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
     await logAction(authInfo, request, 'admin_user.upserted', 'admin_user', body.maxUserId, {
       role: body.role,
     });
@@ -568,22 +593,35 @@ export function registerAdminRoutes(app, ctx) {
 
   app.delete('/api/admin/users/:maxUserId', async (request, reply) => {
     const authInfo = await admin(request);
-    const target = await pool.query('SELECT role FROM admin_users WHERE max_user_id = $1', [
-      request.params.maxUserId,
-    ]);
-    if (!target.rows.length) {
-      return reply.code(404).send({ code: 'admin_user.not_found', message: 'User not found' });
-    }
-    if (target.rows[0].role === 'admin') {
-      const admins = await pool.query("SELECT COUNT(*)::int AS count FROM admin_users WHERE role = 'admin'");
-      if (Number(admins.rows[0].count) <= 1) {
-        return reply.code(409).send({
-          code: 'admin_user.last_admin',
-          message: 'Cannot delete the last administrator',
-        });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('admin_users_roles'))");
+      const target = await client.query('SELECT role FROM admin_users WHERE max_user_id = $1', [
+        request.params.maxUserId,
+      ]);
+      if (!target.rows.length) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ code: 'admin_user.not_found', message: 'User not found' });
       }
+      if (target.rows[0].role === 'admin') {
+        const admins = await client.query("SELECT COUNT(*)::int AS count FROM admin_users WHERE role = 'admin'");
+        if (Number(admins.rows[0].count) <= 1) {
+          await client.query('ROLLBACK');
+          return reply.code(409).send({
+            code: 'admin_user.last_admin',
+            message: 'Cannot delete the last administrator',
+          });
+        }
+      }
+      await client.query('DELETE FROM admin_users WHERE max_user_id = $1', [request.params.maxUserId]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
     }
-    await pool.query('DELETE FROM admin_users WHERE max_user_id = $1', [request.params.maxUserId]);
     await logAction(authInfo, request, 'admin_user.deleted', 'admin_user', request.params.maxUserId);
     return reply.code(204).send();
   });

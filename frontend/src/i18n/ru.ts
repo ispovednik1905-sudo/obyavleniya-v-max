@@ -80,6 +80,8 @@ export const ru: Record<string, string> = {
   'create.publishingDelayed': 'Публикация занимает больше времени. Объявление появится позже.',
   'create.gifWarning': 'GIF будет сохранён как статичное изображение WebP.',
   'create.failed': 'Не удалось опубликовать объявление',
+  'create.failedRetry':
+    'Публикация не удалась. Проверьте данные и отправьте объявление ещё раз — форма сохранена.',
   'create.demoSuccess': 'Объявление сохранено в демо-режиме',
   'create.removePhoto': 'Удалить фото',
   'create.error': 'Не удалось создать объявление',

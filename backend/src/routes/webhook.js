@@ -1,11 +1,16 @@
 import { secureStringEqual } from '../auth.js';
 import { matchesHashtag, resolveVkCredentials } from '../sync-platforms.js';
 import { enqueueVkToMax } from '../queue.js';
+import { createSlidingWindowLimiter } from '../rate-limiter.js';
 
 export function registerWebhookRoutes(app, ctx) {
   const { pool, config, secrets, queue } = ctx;
+  const webhookRate = createSlidingWindowLimiter({ limit: 300, windowMs: 60_000 });
 
   app.post('/api/webhook/vk', async (request, reply) => {
+    if (!webhookRate.allow(request.ip)) {
+      return reply.code(429).type('text/plain').send('rate limited');
+    }
     const event = request.body || {};
     const groupId = Number(event.group_id);
     if (!Number.isSafeInteger(groupId) || groupId <= 0) {
@@ -24,10 +29,11 @@ export function registerWebhookRoutes(app, ctx) {
       return reply.type('text/plain').send(credentials.confirmationCode);
     }
 
-    if (credentials.callbackSecret) {
-      if (!event.secret || !secureStringEqual(String(event.secret), credentials.callbackSecret)) {
-        return reply.code(403).type('text/plain').send('forbidden');
-      }
+    if (!credentials.callbackSecret) {
+      return reply.code(503).type('text/plain').send('callback secret is not configured');
+    }
+    if (!event.secret || !secureStringEqual(String(event.secret), credentials.callbackSecret)) {
+      return reply.code(403).type('text/plain').send('forbidden');
     }
 
     if (!config.syncEnabled || !queue) {

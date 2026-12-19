@@ -54,11 +54,16 @@ export function initDataHeaders(): Record<string, string> {
   return initData ? { 'X-Max-Init-Data': initData } : {};
 }
 
+function isAbortError(cause: unknown): boolean {
+  return (cause as { name?: string } | null)?.name === 'AbortError';
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API}${path}`, options);
-  } catch {
+  } catch (cause) {
+    if (isAbortError(cause)) throw cause;
     throw new ApiError('network', 'Network request failed');
   }
   if (response.status === 204) return undefined as T;
@@ -100,8 +105,9 @@ export type ListingQuery = {
   maxPrice?: number;
 };
 
-export async function getListings(query: ListingQuery): Promise<PaginatedListings> {
+export async function getListings(query: ListingQuery, signal?: AbortSignal): Promise<PaginatedListings> {
   if (DEMO_MODE) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const search = query.search?.toLocaleLowerCase('ru');
     const minPrice = query.minPrice ?? 0;
     const maxPrice = query.maxPrice ?? Number.POSITIVE_INFINITY;
@@ -131,7 +137,7 @@ export async function getListings(query: ListingQuery): Promise<PaginatedListing
   if (query.search) params.set('search', query.search);
   if (query.minPrice !== undefined) params.set('minPrice', String(query.minPrice));
   if (query.maxPrice !== undefined) params.set('maxPrice', String(query.maxPrice));
-  return request<PaginatedListings>(`/listings?${params.toString()}`);
+  return request<PaginatedListings>(`/listings?${params.toString()}`, { signal });
 }
 
 export async function getListing(id: number): Promise<ListingDetail> {
