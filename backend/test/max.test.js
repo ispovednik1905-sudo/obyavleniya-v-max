@@ -4,7 +4,6 @@ import {
   MAX_TEXT_LIMIT,
   buildListingAttachments,
   escapeMarkdown,
-  publishListing,
   publishMaxMessage,
   uploadImage,
 } from '../src/max.js';
@@ -89,39 +88,6 @@ test('up to ten images are attached in order together with the keyboard', () => 
 
 test('markdown special characters in user fields are escaped', () => {
   assert.equal(escapeMarkdown('a*b_c~d`e[f]g'), 'a\\*b\\_c\\~d\\`e\\[f\\]g');
-});
-
-test('publishListing builds a complete post with price, seller and age rating', async () => {
-  let sentBody;
-  const fetchImpl = async (_url, options) => {
-    sentBody = JSON.parse(options.body);
-    return jsonResponse({ message: { mid: 'mid-3' } });
-  };
-
-  await publishListing(
-    {
-      title: 'Телефон',
-      description: 'В хорошем состоянии',
-      price: null,
-      category_label: 'Электроника',
-      subcategory_label: 'Телефоны',
-      phone: '+7 999 000-00-00',
-      age_rating: '16+',
-      seller_username: 'seller',
-      seller_first_name: 'Ivan',
-      user_id: '42',
-      image_tokens: ['token-1'],
-    },
-    'token',
-    'https://platform.example/messages',
-    { chatId: 'chat-1', botUsername: '@bot', fetchImpl, limiter: noLimiter }
-  );
-
-  assert.match(sentBody.text, /Электроника \/ Телефоны/);
-  assert.match(sentBody.text, /\+7 999 000-00-00/);
-  assert.match(sentBody.text, /16\+/);
-  assert.match(sentBody.text, /Бесплатно/);
-  assert.equal(sentBody.attachments[0].payload.token, 'token-1');
 });
 
 test('uploadImage prepares an upload, posts the data field and returns a token', async () => {

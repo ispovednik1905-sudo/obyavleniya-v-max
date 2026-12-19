@@ -281,14 +281,3 @@ export async function deleteMaxMessage(messageId, token, messagesUrl, options = 
   return true;
 }
 
-export async function publishListing(listing, token, messagesUrl, options = {}) {
-  const { chatId, botUsername } = options;
-  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and PUBLISH_CHAT_ID are required');
-  const text = buildListingText(listing);
-  const attachments = buildListingAttachments({
-    imageTokens: listing.image_tokens || [],
-    botUsername: botUsername || '',
-    sellerId: listing.user_id,
-  });
-  return publishMaxMessage({ chatId, text, attachments }, token, messagesUrl, options);
-}

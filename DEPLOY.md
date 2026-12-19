@@ -219,7 +219,7 @@ sudo -u deploy git checkout -f -B main origin/main
 Settings → Branches → Add branch protection rule для `main`:
 
 - Require a pull request before merging.
-- Require status checks to pass: `Lint, test and build` (job из `ci.yml`).
+- Require status checks to pass: job verify (см. ci.yml).
 - Require branches to be up to date before merging.
 - Do not allow bypassing (для владельца — по необходимости).
 - Restrict direct pushes.

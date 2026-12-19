@@ -3,10 +3,8 @@ import {
   buildListingText,
   publishMaxMessage,
 } from './max.js';
-import { loadListingMedia, uploadListingImages } from './listing-media.js';
+import { uploadListingImages } from './listing-media.js';
 import { enqueueMaxToVk } from './queue.js';
-
-export { loadListingMedia };
 
 export async function loadListingForPublish(pool, listingId) {
   const result = await pool.query(
