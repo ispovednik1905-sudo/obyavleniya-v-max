@@ -1,0 +1,287 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { publishListingJob } from './publish.js';
+import {
+  deleteVkPost,
+  editVkPost,
+  safeError,
+  sendSyncAlert,
+  syncListingToVk,
+  syncVkPostToMax,
+  buildVkText,
+} from './sync-platforms.js';
+import { deleteMaxMessage, editMaxMessage } from './max.js';
+import { backendMessages } from './i18n/ru.js';
+import { isPathInside } from './upload.js';
+import { JOB_NAMES } from './queue.js';
+
+async function recordSyncLog(pool, entry) {
+  await pool.query(
+    `INSERT INTO sync_logs (rule_id, source_platform, source_id, target_platform, target_id, status, error_message)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      entry.ruleId || null,
+      entry.sourcePlatform,
+      entry.sourceId || null,
+      entry.targetPlatform,
+      entry.targetId || null,
+      entry.status,
+      entry.errorMessage || null,
+    ]
+  );
+}
+
+async function completeWebhookEvent(pool, job, status) {
+  if (!job.data?.eventId || !job.data?.groupId) return;
+  await pool.query(
+    `UPDATE processed_webhook_events
+     SET completed_jobs = completed_jobs + 1,
+         status = CASE
+           WHEN status = 'failed' THEN 'failed'
+           WHEN $3 = 'failed' THEN 'failed'
+           WHEN completed_jobs + 1 >= expected_jobs THEN 'processed'
+           ELSE 'queued'
+         END,
+         updated_at = NOW()
+     WHERE provider = 'vk' AND group_id = $1 AND provider_event_id = $2`,
+    [String(job.data.groupId), String(job.data.eventId), status]
+  );
+}
+
+async function handleMaxToVk(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const ruleResult = await pool.query('SELECT * FROM sync_rules WHERE id = $1 AND enabled = TRUE', [
+    job.data.ruleId,
+  ]);
+  const rule = ruleResult.rows[0];
+  if (!rule) return { skipped: 'rule_missing' };
+  if (!['max_to_vk', 'both'].includes(rule.direction)) return { skipped: 'direction_disabled' };
+
+  try {
+    const result = await syncListingToVk(job.data.listingId, rule, { pool, config, secrets, vk });
+    await recordSyncLog(pool, {
+      ruleId: rule.id,
+      sourcePlatform: 'max',
+      sourceId: result.sourceId,
+      targetPlatform: 'vk',
+      targetId: result.targetId,
+      status: 'success',
+    });
+    return result;
+  } catch (error) {
+    const message = safeError(error);
+    await recordSyncLog(pool, {
+      ruleId: rule.id,
+      sourcePlatform: 'max',
+      sourceId: String(job.data.listingId),
+      targetPlatform: 'vk',
+      status: 'error',
+      errorMessage: message,
+    });
+    if (error.status === 403 || error.status === 429) {
+      await sendSyncAlert(`${error.status} for rule ${rule.id}: ${message}`, ctx).catch(() => {});
+    }
+    throw error;
+  }
+}
+
+async function handleVkToMax(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const ruleResult = await pool.query('SELECT * FROM sync_rules WHERE id = $1 AND enabled = TRUE', [
+    job.data.ruleId,
+  ]);
+  const rule = ruleResult.rows[0];
+  if (!rule) {
+    await completeWebhookEvent(pool, job, 'failed');
+    return { skipped: 'rule_missing' };
+  }
+  if (!['vk_to_max', 'both'].includes(rule.direction)) {
+    await recordSyncLog(pool, {
+      ruleId: rule.id,
+      sourcePlatform: 'vk',
+      sourceId: String(job.data.post?.id || ''),
+      targetPlatform: 'max',
+      status: 'skipped',
+      errorMessage: 'direction_disabled',
+    });
+    await completeWebhookEvent(pool, job, 'processed');
+    return { skipped: 'direction_disabled' };
+  }
+
+  try {
+    const result = await syncVkPostToMax(job.data.post, rule, { pool, config, secrets, vk });
+    await recordSyncLog(pool, {
+      ruleId: rule.id,
+      sourcePlatform: 'vk',
+      sourceId: String(job.data.post?.id || ''),
+      targetPlatform: 'max',
+      targetId: result.targetId,
+      status: 'success',
+    });
+    await completeWebhookEvent(pool, job, 'processed');
+    return result;
+  } catch (error) {
+    const message = safeError(error);
+    await recordSyncLog(pool, {
+      ruleId: rule.id,
+      sourcePlatform: 'vk',
+      sourceId: String(job.data.post?.id || ''),
+      targetPlatform: 'max',
+      status: 'error',
+      errorMessage: message,
+    });
+    if (error.status === 403 || error.status === 429) {
+      await sendSyncAlert(`${error.status} for rule ${rule.id}: ${message}`, ctx).catch(() => {});
+    }
+    await completeWebhookEvent(pool, job, 'failed');
+    throw error;
+  }
+}
+
+async function handleMarkSold(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const result = await pool.query(
+    `SELECT l.*, u.username AS seller_username, u.first_name AS seller_first_name,
+            c.label AS category_label, sc.label AS subcategory_label
+     FROM listings l
+     JOIN users u ON u.user_id = l.user_id
+     LEFT JOIN categories c ON c.code = l.category_code
+     LEFT JOIN categories sc ON sc.code = l.subcategory_code
+     WHERE l.id = $1`,
+    [job.data.listingId]
+  );
+  const listing = result.rows[0];
+  if (!listing) return { skipped: 'missing' };
+  if (!listing.max_message_id) return { skipped: 'not_published' };
+
+  const soldText = backendMessages.post.soldText(listing.title);
+  await editMaxMessage(
+    { messageId: listing.max_message_id, text: soldText, chatId: config.publishChatId },
+    config.botToken,
+    config.messagesUrl
+  );
+
+  if (listing.vk_post_id && config.syncEnabled) {
+    const ruleResult = await pool.query(
+      `SELECT id, vk_group_id FROM sync_rules
+       WHERE max_chat_id = $1 AND enabled = TRUE AND direction IN ('max_to_vk', 'both')`,
+      [String(config.publishChatId)]
+    );
+    for (const rule of ruleResult.rows) {
+      try {
+        await editVkPost(
+          { pool, config, secrets, vk },
+          rule.vk_group_id,
+          listing.vk_post_id,
+          backendMessages.post.soldText(buildVkText({ ...listing, category_label: listing.category_label || '' }))
+        );
+      } catch (error) {
+        await recordSyncLog(pool, {
+          ruleId: rule.id,
+          sourcePlatform: 'max',
+          sourceId: listing.max_message_id,
+          targetPlatform: 'vk',
+          targetId: listing.vk_post_id,
+          status: 'error',
+          errorMessage: safeError(error),
+        });
+      }
+    }
+  }
+  return { ok: true };
+}
+
+async function handleHideListing(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const result = await pool.query('SELECT * FROM listings WHERE id = $1', [job.data.listingId]);
+  const listing = result.rows[0];
+  if (!listing) return { skipped: 'missing' };
+
+  if (listing.max_message_id) {
+    await deleteMaxMessage(listing.max_message_id, config.botToken, config.messagesUrl).catch(
+      async (error) => {
+        await recordSyncLog(pool, {
+          sourcePlatform: 'max',
+          sourceId: listing.max_message_id,
+          targetPlatform: 'max',
+          status: 'error',
+          errorMessage: `hide: ${safeError(error)}`,
+        });
+      }
+    );
+  }
+  if (listing.vk_post_id) {
+    const ruleResult = await pool.query(
+      `SELECT id, vk_group_id FROM sync_rules WHERE max_chat_id = $1 AND enabled = TRUE`,
+      [String(config.publishChatId)]
+    );
+    for (const rule of ruleResult.rows) {
+      try {
+        await deleteVkPost({ pool, config, secrets, vk }, rule.vk_group_id, listing.vk_post_id);
+      } catch (error) {
+        await recordSyncLog(pool, {
+          ruleId: rule.id,
+          sourcePlatform: 'max',
+          sourceId: listing.max_message_id || String(listing.id),
+          targetPlatform: 'vk',
+          targetId: listing.vk_post_id,
+          status: 'error',
+          errorMessage: `hide: ${safeError(error)}`,
+        });
+      }
+    }
+  }
+  await pool.query("UPDATE listings SET status = 'blocked' WHERE id = $1", [listing.id]);
+  return { ok: true };
+}
+
+async function cleanupMedia(ctx) {
+  const { pool, config, storage } = ctx;
+  await storage.ensureDirectories();
+  const stale = await pool.query(
+    `SELECT m.id, m.file_path FROM media_assets m
+     WHERE NOT EXISTS (SELECT 1 FROM listing_media lm WHERE lm.asset_id = m.id)
+       AND m.created_at < NOW() - INTERVAL '24 hours'`
+  );
+  for (const asset of stale.rows) {
+    await fs.rm(asset.file_path, { force: true }).catch(() => {});
+    await pool.query('DELETE FROM media_assets WHERE id = $1', [asset.id]);
+  }
+
+  const referenced = new Set(
+    (await pool.query('SELECT file_path FROM media_assets')).rows.map((row) => path.resolve(row.file_path))
+  );
+  const entries = await fs.readdir(config.mediaDirectory, { withFileTypes: true }).catch(() => []);
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const filePath = path.join(config.mediaDirectory, entry.name);
+    if (!isPathInside(config.mediaDirectory, filePath)) continue;
+    if (referenced.has(path.resolve(filePath))) continue;
+    const stat = await fs.stat(filePath).catch(() => null);
+    if (stat && stat.mtimeMs < cutoff) await fs.rm(filePath, { force: true }).catch(() => {});
+  }
+  return { removedAssets: stale.rowCount };
+}
+
+async function retention(ctx) {
+  const { pool } = ctx;
+  const logs = await pool.query("DELETE FROM sync_logs WHERE created_at < NOW() - INTERVAL '90 days'");
+  const events = await pool.query(
+    "DELETE FROM processed_webhook_events WHERE created_at < NOW() - INTERVAL '30 days'"
+  );
+  const usage = await pool.query("DELETE FROM usage_daily WHERE day < CURRENT_DATE - 180");
+  return { syncLogs: logs.rowCount, webhookEvents: events.rowCount, usageRows: usage.rowCount };
+}
+
+export function createJobHandlers(ctx) {
+  return {
+    [JOB_NAMES.publishListing]: (job) => publishListingJob({ listingId: job.data.listingId, ctx, job }),
+    [JOB_NAMES.maxToVk]: (job) => handleMaxToVk(job, ctx),
+    [JOB_NAMES.vkToMax]: (job) => handleVkToMax(job, ctx),
+    [JOB_NAMES.markSold]: (job) => handleMarkSold(job, ctx),
+    [JOB_NAMES.hideListing]: (job) => handleHideListing(job, ctx),
+    [JOB_NAMES.cleanupMedia]: () => cleanupMedia(ctx),
+    [JOB_NAMES.retention]: () => retention(ctx),
+  };
+}

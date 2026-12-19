@@ -1,14 +1,31 @@
 {
   "name": "obyavleniya-v-max",
   "private": true,
-  "workspaces": ["backend", "frontend"],
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "scripts": {
-    "db:migrate": "npm run migrate -w backend",
-    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "dev": "concurrently -n api,worker,web -c cyan,yellow,magenta \"npm run dev -w backend\" \"npm run dev:worker -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build -w frontend",
-    "test": "npm run test -w backend"
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck -w frontend && npm run typecheck -w backend",
+    "test": "npm run test -w backend",
+    "test:coverage": "npm run test:coverage -w backend",
+    "db:migrate": "npm run migrate -w backend",
+    "db:migrate:dry": "npm run migrate:dry -w backend",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^9.1.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0"
   }
 }

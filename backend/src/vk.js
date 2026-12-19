@@ -1,0 +1,114 @@
+import { waitForTargetRateLimit } from './rate-limiter.js';
+
+const VK_IMAGE_HOSTS = ['vk.com', 'vkuserphoto.ru', 'userapi.com'];
+export const VK_IMAGE_BYTES_LIMIT = 10 * 1024 * 1024;
+
+export function createVkClient({
+  apiUrl = 'https://api.vk.com/method',
+  apiVersion = '5.199',
+  fetchImpl = fetch,
+  waitForRateLimit = waitForTargetRateLimit,
+} = {}) {
+  async function call(method, params, token, { rateLimitKey = 'global', skipRateLimit = false } = {}) {
+    if (!token) throw new Error('VK access token is required');
+    if (!skipRateLimit) await waitForRateLimit('vk', rateLimitKey);
+    const body = new URLSearchParams({
+      ...Object.fromEntries(Object.entries(params).map(([key, value]) => [key, String(value)])),
+      access_token: token,
+      v: apiVersion,
+    });
+    const response = await fetchImpl(`${apiUrl}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    if (!response.ok) {
+      const error = new Error(`VK ${method} HTTP error: ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    const result = await response.json();
+    if (result.error) {
+      const error = new Error(`VK ${method} error ${result.error.error_code}: ${result.error.error_msg}`);
+      error.status =
+        result.error.error_code === 5 || result.error.error_code === 27
+          ? 403
+          : result.error.error_code === 6
+            ? 429
+            : 400;
+      throw error;
+    }
+    return result.response;
+  }
+
+  async function uploadWallPhoto(buffer, mimeType, filename, groupId, token) {
+    const server = await call('photos.getWallUploadServer', { group_id: groupId }, token, {
+      rateLimitKey: groupId,
+    });
+    if (!server?.upload_url) throw new Error('VK returned no wall photo upload URL');
+
+    const form = new FormData();
+    form.append('photo', new Blob([buffer], { type: mimeType }), filename);
+    const uploadedResponse = await fetchImpl(server.upload_url, { method: 'POST', body: form });
+    if (!uploadedResponse.ok) {
+      const error = new Error(`VK photo upload failed: ${uploadedResponse.status}`);
+      error.status = uploadedResponse.status;
+      throw error;
+    }
+    const uploaded = await uploadedResponse.json();
+    if (!uploaded.server || !uploaded.photo || !uploaded.hash) {
+      throw new Error('VK photo upload returned incomplete data');
+    }
+
+    const saved = await call(
+      'photos.saveWallPhoto',
+      {
+        group_id: groupId,
+        server: uploaded.server,
+        photo: uploaded.photo,
+        hash: uploaded.hash,
+      },
+      token,
+      { rateLimitKey: groupId }
+    );
+    const photo = saved?.[0];
+    if (!photo?.owner_id || !photo?.id) throw new Error('VK did not save uploaded wall photo');
+    return `photo${photo.owner_id}_${photo.id}`;
+  }
+
+  function isAllowedImageUrl(rawUrl) {
+    let url;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    return (
+      url.protocol === 'https:' &&
+      VK_IMAGE_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))
+    );
+  }
+
+  async function downloadImage(rawUrl) {
+    if (!isAllowedImageUrl(rawUrl)) throw new Error('VK image URL host is not allowed');
+    const response = await fetchImpl(rawUrl, { redirect: 'error' });
+    if (!response.ok) {
+      const error = new Error(`VK image download failed: ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    const mimeType = response.headers.get('content-type')?.split(';')[0] || '';
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)) {
+      throw new Error('VK attachment is not a supported image');
+    }
+    const length = Number(response.headers.get('content-length') || 0);
+    if (length > VK_IMAGE_BYTES_LIMIT) throw new Error('VK image exceeds 10 MB limit');
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > VK_IMAGE_BYTES_LIMIT) throw new Error('VK image exceeds 10 MB limit');
+    return { buffer, mimeType };
+  }
+
+  return { call, uploadWallPhoto, downloadImage, isAllowedImageUrl };
+}
+
+export { VK_IMAGE_HOSTS };

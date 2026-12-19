@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { callVk, matchesHashtag, syncListingToVk, syncVkPostToMax, uploadPhotoToVk } from '../src/sync-platforms.js';
-import { createTargetRateLimiter } from '../src/rate-limiter.js';
-import { initializeSyncQueue } from '../src/sync-queue.js';
-
-const config = {
-  vkAccessToken: 'test-token',
-  vkApiVersion: '5.199',
-};
+import { createVkClient } from '../src/vk.js';
+import {
+  buildVkText,
+  editVkPost,
+  matchesHashtag,
+  resolveVkCredentials,
+  syncListingToVk,
+} from '../src/sync-platforms.js';
 
 test('hashtag matching is case-insensitive and requires a complete hashtag', () => {
   assert.equal(matchesHashtag('Продам #объявление сегодня', '#объявление'), true);
@@ -18,68 +18,63 @@ test('hashtag matching is case-insensitive and requires a complete hashtag', () 
   assert.equal(matchesHashtag('Продамx#объявление', '#объявление'), false);
 });
 
-test('VK API adapter reports rate-limit errors with HTTP-equivalent status', async () => {
-  const fetchImpl = async () => new Response(JSON.stringify({
-    error: { error_code: 6, error_msg: 'Too many requests per second' },
-  }), { status: 200 });
+test('VK post text includes price, category and age rating', () => {
+  const text = buildVkText({
+    title: 'Телефон',
+    description: 'Описание',
+    price: 1500,
+    category_label: 'Электроника',
+    subcategory_label: 'Телефоны',
+    phone: '+7 999',
+    seller_username: 'seller',
+    seller_first_name: 'Ivan',
+    age_rating: '16+',
+  });
+  assert.match(text, /1[\s\u00A0]?500 ₽/);
+  assert.match(text, /Электроника \/ Телефоны/);
+  assert.match(text, /16\+/);
+});
 
+test('VK errors are mapped to HTTP-equivalent statuses', async () => {
+  const client = createVkClient({
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ error: { error_code: 6, error_msg: 'Too many requests' } })),
+    waitForRateLimit: async () => {},
+  });
   await assert.rejects(
-    callVk('wall.post', { owner_id: -1 }, config, fetchImpl),
+    client.call('wall.post', { owner_id: -1 }, 'token'),
     (error) => error.status === 429 && error.message.includes('Too many requests')
   );
 });
 
-test('outgoing publications respect VK-global and MAX-per-chat rate limits', async () => {
-  let time = 10_000;
-  const waits = [];
-  const limit = createTargetRateLimiter({
-    now: () => time,
-    wait: async (duration) => {
-      waits.push(duration);
-      time += duration;
+test('community credentials prefer encrypted database values over env fallback', async () => {
+  const pool = {
+    async query() {
+      return {
+        rows: [
+          {
+            vk_group_id: '123',
+            enabled: true,
+            name: 'Community',
+            token_encrypted: 'enc-token',
+            callback_secret_encrypted: 'enc-secret',
+            confirmation_code: 'db-code',
+          },
+        ],
+      };
     },
-  });
-
-  await limit('vk', 'group-a');
-  await limit('vk', 'group-b');
-  await limit('max', 'chat-a');
-  await Promise.all([limit('max', 'chat-a'), limit('max', 'chat-a')]);
-  await limit('max', 'chat-b');
-
-  assert.deepEqual(waits, [1000, 500, 500]);
-});
-
-test('VK wall photo upload follows get-server, upload and save flow', async () => {
-  const calls = [];
-  const fetchImpl = async (url, options = {}) => {
-    calls.push({ url: String(url), options });
-    if (String(url).includes('/photos.getWallUploadServer')) {
-      return new Response(JSON.stringify({ response: { upload_url: 'https://upload.example/image' } }), { status: 200 });
-    }
-    if (String(url) === 'https://upload.example/image') {
-      return new Response(JSON.stringify({ server: 3, photo: '[]', hash: 'hash-value' }), { status: 200 });
-    }
-    if (String(url).includes('/photos.saveWallPhoto')) {
-      return new Response(JSON.stringify({ response: [{ owner_id: -123, id: 456 }] }), { status: 200 });
-    }
-    throw new Error(`Unexpected URL: ${url}`);
   };
-
-  const attachment = await uploadPhotoToVk(
-    Buffer.from('fake image'),
-    'image/jpeg',
-    'photo.jpg',
-    123,
-    config,
-    fetchImpl
-  );
-
-  assert.equal(attachment, 'photo-123_456');
-  assert.equal(calls.length, 3);
-  const getServerParams = new URLSearchParams(calls[0].options.body);
-  assert.equal(getServerParams.get('group_id'), '123');
-  const saveParams = new URLSearchParams(calls[2].options.body);
-  assert.equal(saveParams.get('hash'), 'hash-value');
+  const secrets = {
+    decrypt(value) {
+      if (value === 'enc-token') return 'db-token';
+      if (value === 'enc-secret') return 'db-secret';
+      return null;
+    },
+  };
+  const credentials = await resolveVkCredentials(pool, { vkAccessToken: 'env-token' }, secrets, 123);
+  assert.equal(credentials.token, 'db-token');
+  assert.equal(credentials.callbackSecret, 'db-secret');
+  assert.equal(credentials.confirmationCode, 'db-code');
 });
 
 test('MAX-to-VK retry reuses an existing synced post instead of publishing twice', async () => {
@@ -88,41 +83,36 @@ test('MAX-to-VK retry reuses an existing synced post instead of publishing twice
     async query() {
       queries += 1;
       if (queries === 1) {
-        return { rows: [{ id: '18', max_message_id: 'max-mid-18', media: [] }] };
+        return { rows: [{ id: '18', max_message_id: 'max-mid-18', max_chat_id: '1' }] };
       }
       return { rows: [{ target_message_id: 'vk-post-99' }] };
     },
   };
-  const result = await syncListingToVk(18, { vk_group_id: '123' }, pool, {});
+  const result = await syncListingToVk(18, { vk_group_id: 123 }, { pool, config: { publishChatId: '1' } });
   assert.equal(result.duplicate, true);
   assert.equal(result.targetId, 'vk-post-99');
-  assert.equal(queries, 2);
 });
 
-test('VK-to-MAX retry reuses an existing synced message instead of sending twice', async () => {
-  const pool = {
-    async query() {
-      return { rows: [{ target_message_id: 'max-mid-100' }] };
+test('editVkPost uses the community token and wall.edit', async () => {
+  const calls = [];
+  const ctx = {
+    pool: {
+      async query() {
+        return { rows: [{ vk_group_id: '123', token_encrypted: null, enabled: true }] };
+      },
+    },
+    config: { vkAccessToken: 'env-token' },
+    secrets: null,
+    vk: {
+      async call(method, params, token, options) {
+        calls.push({ method, params, token, options });
+        return { ok: true };
+      },
     },
   };
-  const result = await syncVkPostToMax({ id: 44, text: '#объявление' }, { max_chat_id: '321' }, pool, {});
-  assert.equal(result.duplicate, true);
-  assert.equal(result.targetId, 'max-mid-100');
-});
-
-test('sync worker refuses to start without platform credentials', async () => {
-  await assert.rejects(
-    initializeSyncQueue({}, {
-      syncEnabled: true,
-      redisUrl: 'redis://127.0.0.1:6379',
-      adminToken: 'admin',
-      botToken: '',
-      publishChatId: '',
-      maxAlertChatId: '',
-      vkAccessToken: '',
-      vkCallbackSecret: '',
-      vkConfirmationCode: '',
-    }),
-    /MAX_BOT_TOKEN, PUBLISH_CHAT_ID, MAX_ALERT_CHAT_ID, VK_ACCESS_TOKEN/
-  );
+  await editVkPost(ctx, 123, '99', 'ПРОДАНО');
+  assert.equal(calls[0].method, 'wall.edit');
+  assert.equal(calls[0].params.owner_id, -123);
+  assert.equal(calls[0].params.post_id, '99');
+  assert.equal(calls[0].token, 'env-token');
 });

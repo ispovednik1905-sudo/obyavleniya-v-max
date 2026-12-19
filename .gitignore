@@ -1,7 +1,12 @@
 node_modules/
 dist/
 .env
+.env.local
 *.log
 coverage/
 *.tsbuildinfo
 /data/
+backend/data/
+frontend/.vite/
+.DS_Store
+.kilo/agent-manager.json

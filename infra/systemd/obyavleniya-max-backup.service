@@ -1,0 +1,14 @@
+[Unit]
+Description=Backup obyavleniya-max database and media
+Documentation=file:/opt/obyavleniya-max/DEPLOY.md
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/obyavleniya-max
+ExecStart=/opt/obyavleniya-max/scripts/backup/pg-backup.sh
+User=root
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

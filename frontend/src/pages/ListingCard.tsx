@@ -1,26 +1,72 @@
-import type { Listing } from '../api';
+import type { Listing } from '../types';
+import { t } from '../i18n/ru';
+
+function formatAmount(amount: number): string {
+  return new Intl.NumberFormat('ru-RU').format(amount);
+}
 
 export default function ListingCard({
   listing,
   canMarkSold = false,
+  marking = false,
   onMarkSold,
+  onOpen,
 }: {
   listing: Listing;
   canMarkSold?: boolean;
+  marking?: boolean;
   onMarkSold?: (listing: Listing) => void;
+  onOpen?: (listing: Listing) => void;
 }) {
-  const price = listing.price == null ? 'Бесплатно' : `${Number(listing.price).toLocaleString('ru-RU')} ₽`;
+  const firstImage = listing.images[0];
+  const price = listing.price === null ? t('listing.free') : t('listing.price', { amount: formatAmount(listing.price) });
+
   return (
-    <article className="listing-card">
-      {listing.photo_url ? <img src={listing.photo_url} alt="" /> : null}
-      <div>
-        {listing.is_sold ? <span className="sold-badge">Продано</span> : null}
+    <article
+      className={`listing-card${onOpen ? ' clickable' : ''}`}
+      onClick={onOpen ? () => onOpen(listing) : undefined}
+      onKeyDown={
+        onOpen
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') onOpen(listing);
+            }
+          : undefined
+      }
+      role={onOpen ? 'button' : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+    >
+      {firstImage ? (
+        <img className="listing-photo" src={firstImage.url} alt={listing.title} loading="lazy" />
+      ) : (
+        <div className="listing-photo listing-photo-empty" aria-label={t('listing.demoImage')} />
+      )}
+      <div className="listing-body">
+        <div className="badges">
+          {listing.is_sold ? <span className="badge badge-sold">{t('listing.sold')}</span> : null}
+          <span className="badge badge-age">{listing.age_rating}</span>
+        </div>
         <h3>{listing.title}</h3>
         <p className="price">{price}</p>
-        <p>{listing.category}{listing.subcategory ? ` / ${listing.subcategory}` : ''}</p>
-        <p className="seller">Продавец: @{listing.username || listing.first_name}</p>
+        <p className="meta">
+          {listing.category.label}
+          {listing.subcategory ? ` · ${listing.subcategory.label}` : ''}
+        </p>
+        <p className="seller">
+          {t('listing.seller')}:{' '}
+          {listing.seller.username ? `@${listing.seller.username}` : listing.seller.first_name}
+        </p>
         {canMarkSold && !listing.is_sold && onMarkSold ? (
-          <button className="sold-button" onClick={() => onMarkSold(listing)}>Отметить как проданное</button>
+          <button
+            type="button"
+            className="sold-button"
+            disabled={marking}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMarkSold(listing);
+            }}
+          >
+            {marking ? t('listing.markingSold') : t('listing.markSold')}
+          </button>
         ) : null}
       </div>
     </article>

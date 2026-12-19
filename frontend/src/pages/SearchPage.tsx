@@ -1,63 +1,160 @@
-import { useEffect, useState } from 'react';
-import { getCategories, getListings, type Category, type Listing } from '../api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCategories, getListings } from '../api';
+import { localizeError, t } from '../i18n/ru';
+import type { Category, Listing } from '../types';
 import ListingCard from './ListingCard';
+import { ListingSkeletonList } from '../components/Skeleton';
 
-export default function SearchPage() {
+export default function SearchPage({ onOpenListing }: { onOpenListing: (id: number) => void }) {
   const [categories, setCategories] = useState<Category[]>([]);
-  const [category, setCategory] = useState('');
-  const [subcategory, setSubcategory] = useState('');
+  const [categoryCode, setCategoryCode] = useState('');
+  const [subcategoryCode, setSubcategoryCode] = useState('');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [listings, setListings] = useState<Listing[]>([]);
-  const [error, setError] = useState('');
-
-  async function load() {
-    setError('');
-    const params = new URLSearchParams();
-    if (category) params.set('category', categories.find((item) => item.value === category)?.label || category);
-    if (subcategory) params.set('subcategory', subcategory);
-    if (search) params.set('search', search);
-    if (minPrice) params.set('minPrice', minPrice);
-    if (maxPrice) params.set('maxPrice', maxPrice);
-    try {
-      const data = await getListings(params);
-      setListings(data.listings);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Ошибка поиска');
-    }
-  }
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestSequence = useRef(0);
 
   useEffect(() => {
-    getCategories().then(setCategories).catch((cause) => setError(cause.message));
-    load();
+    getCategories()
+      .then(setCategories)
+      .catch((cause) => setError(localizeError(cause, 'search.error')));
   }, []);
 
-  const selected = categories.find((item) => item.value === category);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 400);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const load = useCallback(
+    async (nextPage: number, append: boolean) => {
+      const sequence = requestSequence.current + 1;
+      requestSequence.current = sequence;
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const data = await getListings({
+          page: nextPage,
+          limit: 20,
+          categoryCode: categoryCode || undefined,
+          subcategoryCode: subcategoryCode || undefined,
+          search: debouncedSearch.trim() || undefined,
+          minPrice: minPrice ? Number(minPrice) : undefined,
+          maxPrice: maxPrice ? Number(maxPrice) : undefined,
+        });
+        if (sequence !== requestSequence.current) return;
+        setListings((current) => (append ? [...current, ...data.listings] : data.listings));
+        setTotal(data.total);
+        setPage(nextPage);
+      } catch (cause) {
+        if (sequence !== requestSequence.current) return;
+        setListings([]);
+        setTotal(0);
+        setError(localizeError(cause, 'search.error'));
+      } finally {
+        if (sequence === requestSequence.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [categoryCode, subcategoryCode, debouncedSearch, minPrice, maxPrice]
+  );
+
+  useEffect(() => {
+    void load(1, false);
+  }, [load]);
+
+  const selectedCategory = categories.find((category) => category.code === categoryCode);
+  const hasMore = listings.length < total;
 
   return (
     <section>
-      <h1>Поиск объявлений</h1>
+      <h1>{t('search.title')}</h1>
       <div className="filters">
-        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Что ищете?" />
-        <select value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}>
-          <option value="">Все категории</option>
-          {categories.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        <input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={t('search.placeholder')}
+          aria-label={t('search.placeholder')}
+        />
+        <select
+          value={categoryCode}
+          aria-label={t('search.category')}
+          onChange={(event) => {
+            setCategoryCode(event.target.value);
+            setSubcategoryCode('');
+          }}
+        >
+          <option value="">{t('search.categoryAll')}</option>
+          {categories.map((category) => (
+            <option key={category.code} value={category.code}>
+              {category.label}
+            </option>
+          ))}
         </select>
-        {selected?.children.length ? (
-          <select value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
-            <option value="">Все подкатегории</option>
-            {selected.children.map((item) => <option key={item}>{item}</option>)}
+        {selectedCategory && selectedCategory.children.length ? (
+          <select
+            value={subcategoryCode}
+            aria-label={t('search.subcategory')}
+            onChange={(event) => setSubcategoryCode(event.target.value)}
+          >
+            <option value="">{t('search.subcategoryAll')}</option>
+            {selectedCategory.children.map((child) => (
+              <option key={child.code} value={child.code}>
+                {child.label}
+              </option>
+            ))}
           </select>
         ) : null}
-        <input type="number" min="0" value={minPrice} onChange={(event) => setMinPrice(event.target.value)} placeholder="Цена от" />
-        <input type="number" min="0" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} placeholder="Цена до" />
-        <button onClick={load}>Найти</button>
+        <div className="price-row">
+          <input
+            type="number"
+            min="0"
+            value={minPrice}
+            onChange={(event) => setMinPrice(event.target.value)}
+            placeholder={t('search.priceFrom')}
+            aria-label={t('search.priceFrom')}
+          />
+          <input
+            type="number"
+            min="0"
+            value={maxPrice}
+            onChange={(event) => setMaxPrice(event.target.value)}
+            placeholder={t('search.priceTo')}
+            aria-label={t('search.priceTo')}
+          />
+        </div>
       </div>
+
       {error ? <p className="error">{error}</p> : null}
+      {loading ? <ListingSkeletonList /> : null}
+      {!loading && !error && listings.length === 0 ? <p className="muted">{t('search.empty')}</p> : null}
+      {!loading && listings.length ? <p className="muted">{t('search.total', { total })}</p> : null}
+
       <div className="listing-list">
-        {listings.map((listing) => <ListingCard key={listing.id} listing={listing} />)}
+        {listings.map((listing) => (
+          <ListingCard key={listing.id} listing={listing} onOpen={() => onOpenListing(listing.id)} />
+        ))}
       </div>
+
+      {hasMore ? (
+        <button
+          type="button"
+          className="secondary-button wide"
+          disabled={loadingMore}
+          onClick={() => void load(page + 1, true)}
+        >
+          {loadingMore ? t('common.loading') : t('search.more')}
+        </button>
+      ) : null}
     </section>
   );
 }

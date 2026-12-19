@@ -1,0 +1,6 @@
+node_modules
+frontend/dist
+coverage
+data
+package-lock.json
+infra/certs

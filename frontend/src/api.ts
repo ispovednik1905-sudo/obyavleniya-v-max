@@ -1,188 +1,257 @@
-export type Listing = {
-  id: number;
-  user_id: string;
-  username: string;
-  first_name: string;
-  photo_url: string | null;
+import {
+  DEMO_CATEGORIES,
+  DEMO_PUBLIC_CONFIG,
+  DEMO_SELLER,
+  demoCreateListing,
+  readDemoListings,
+  writeDemoListings,
+} from './demo';
+import type {
+  AdminAction,
+  AdminCategory,
+  AdminMe,
+  AdminUser,
+  Category,
+  Listing,
+  ListingDetail,
+  ListingStatus,
+  ModerationRule,
+  PaginatedListings,
+  PublicConfig,
+  SyncLog,
+  SyncRule,
+  VkGroup,
+} from './types';
+
+export type CreateListingInput = {
   title: string;
   description: string;
-  price: string | null;
-  category: string;
-  subcategory: string | null;
+  price: number | null;
+  categoryCode: string;
+  subcategoryCode: string | null;
   phone: string;
-  image_tokens: string[];
-  is_sold: boolean;
-  created_at: string;
+  phoneConsent: true;
+  privacyVersion: string;
+  clientRequestId: string;
+  imageAssetIds: string[];
 };
 
-export type Category = {
-  value: string;
-  label: string;
-  children: string[];
-};
+export class ApiError extends Error {
+  code: string;
 
-const API = import.meta.env.VITE_API_URL || '/api';
-const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
-const DEMO_LISTINGS_KEY = 'max-ads-demo-listings';
-
-const DEMO_CATEGORIES: Category[] = [
-  { value: 'transport', label: 'Транспорт', children: ['Автомобили', 'Мотоциклы и мототехника', 'Грузовики и спецтехника', 'Водный транспорт', 'Запчасти и аксессуары'] },
-  { value: 'property', label: 'Недвижимость', children: ['Квартиры', 'Комнаты', 'Дома и дачи', 'Гаражи и парковки', 'Коммерческая недвижимость'] },
-  { value: 'electronics', label: 'Электроника', children: ['Телефоны', 'Ноутбуки', 'Настольные компьютеры', 'Оргтехника', 'Игры и приставки', 'Техника для дома'] },
-  { value: 'jobs', label: 'Работа', children: ['Вакансии', 'Резюме'] },
-  { value: 'services', label: 'Услуги', children: ['Ремонт', 'Строительство', 'Красота и здоровье', 'Обучение', 'Доставка', 'Другое'] },
-  { value: 'fashion', label: 'Одежда и обувь', children: ['Женская одежда', 'Мужская одежда', 'Детская одежда', 'Обувь', 'Аксессуары'] },
-  { value: 'home', label: 'Для дома и дачи', children: ['Мебель и интерьер', 'Бытовая техника', 'Посуда и товары для кухни', 'Ремонт и строительство', 'Растения'] },
-  { value: 'hobbies', label: 'Хобби и отдых', children: ['Спорт и отдых', 'Коллекционирование', 'Музыкальные инструменты', 'Книги и журналы', 'Билеты'] },
-  { value: 'animals', label: 'Животные', children: ['Собаки', 'Кошки', 'Птицы', 'Аквариум', 'Другие животные', 'Товары для животных'] },
-  { value: 'business', label: 'Для бизнеса', children: ['Готовый бизнес', 'Оборудование', 'Сырье и материалы', 'Организация бизнеса'] },
-  { value: 'other', label: 'Личные вещи и другое', children: ['Детские товары', 'Красота и здоровье', 'Продукты питания', 'Прочее'] },
-];
-
-const INITIAL_DEMO_LISTINGS: Listing[] = [{
-  id: 1,
-  user_id: '42',
-  username: 'demo_seller',
-  first_name: 'Демо-продавец',
-  photo_url: null,
-  title: 'iPhone в отличном состоянии',
-  description: 'Телефон без дефектов, оригинальная комплектация.',
-  price: '45000',
-  category: 'Электроника',
-  subcategory: 'Телефоны',
-  phone: '+7 900 000-00-00',
-  image_tokens: [],
-  is_sold: false,
-  created_at: '2026-12-18T06:13:09.787Z',
-}];
-
-function readDemoListings(): Listing[] {
-  try {
-    const saved = localStorage.getItem(DEMO_LISTINGS_KEY);
-    if (!saved) return INITIAL_DEMO_LISTINGS;
-    const listings: unknown = JSON.parse(saved);
-    return Array.isArray(listings) ? listings as Listing[] : INITIAL_DEMO_LISTINGS;
-  } catch {
-    return INITIAL_DEMO_LISTINGS;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
   }
 }
+
+const API = import.meta.env.VITE_API_URL || '/api';
+export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 export function initDataHeaders(): Record<string, string> {
   const initData = window.WebApp?.initData || '';
   return initData ? { 'X-Max-Init-Data': initData } : {};
 }
 
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API}${path}`, options);
+  } catch {
+    throw new ApiError('network', 'Network request failed');
+  }
+  if (response.status === 204) return undefined as T;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(body?.code || 'server.error', body?.message || `HTTP ${response.status}`);
+  }
+  return body as T;
+}
+
+export function newClientRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const random = (Math.random() * 16) | 0;
+    const value = char === 'x' ? random : (random & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+export async function getPublicConfig(): Promise<PublicConfig> {
+  if (DEMO_MODE) return DEMO_PUBLIC_CONFIG;
+  return request<PublicConfig>('/public-config');
+}
+
 export async function getCategories(): Promise<Category[]> {
   if (DEMO_MODE) return DEMO_CATEGORIES;
-  const response = await fetch(`${API}/categories`);
-  if (!response.ok) throw new Error('Не удалось загрузить категории');
-  return response.json();
+  return request<Category[]>('/categories');
 }
 
-export async function markListingSold(listingId: number) {
-  if (DEMO_MODE) {
-    const listings = readDemoListings();
-    const updated = listings.map((listing) => (
-      listing.id === listingId ? { ...listing, is_sold: true } : listing
-    ));
-    const listing = updated.find((item) => item.id === listingId);
-    if (!listing) throw new Error('Объявление не найдено');
-    localStorage.setItem(DEMO_LISTINGS_KEY, JSON.stringify(updated));
-    return listing;
-  }
-  const response = await fetch(`${API}/listings/${listingId}/sold`, {
-    method: 'PATCH',
-    headers: initDataHeaders(),
-  });
-  if (!response.ok) throw new Error((await response.json()).error || 'Не удалось отметить объявление проданным');
-  const data = await response.json() as { listing: Listing };
-  return data.listing;
-}
+export type ListingQuery = {
+  page?: number;
+  limit?: number;
+  categoryCode?: string;
+  subcategoryCode?: string;
+  search?: string;
+  minPrice?: number;
+  maxPrice?: number;
+};
 
-export async function getListings(params: URLSearchParams) {
+export async function getListings(query: ListingQuery): Promise<PaginatedListings> {
   if (DEMO_MODE) {
-    const category = params.get('category');
-    const subcategory = params.get('subcategory');
-    const search = params.get('search')?.toLocaleLowerCase('ru');
-    const minPrice = Number(params.get('minPrice') || 0);
-    const maxPrice = params.has('maxPrice') ? Number(params.get('maxPrice')) : Number.POSITIVE_INFINITY;
-    const listings = readDemoListings().filter((listing) => {
-      const price = listing.price == null ? 0 : Number(listing.price);
-      return (!category || listing.category === category)
-        && (!subcategory || listing.subcategory === subcategory)
-        && (!search || `${listing.title} ${listing.description}`.toLocaleLowerCase('ru').includes(search))
-        && (listing.price == null || price >= minPrice)
-        && (listing.price == null || price <= maxPrice);
+    const search = query.search?.toLocaleLowerCase('ru');
+    const minPrice = query.minPrice ?? 0;
+    const maxPrice = query.maxPrice ?? Number.POSITIVE_INFINITY;
+    const filtered = readDemoListings().filter((listing) => {
+      const price = listing.price ?? 0;
+      return (
+        (!query.categoryCode || listing.category.code === query.categoryCode) &&
+        (!query.subcategoryCode || listing.subcategory?.code === query.subcategoryCode) &&
+        (!search || `${listing.title} ${listing.description}`.toLocaleLowerCase('ru').includes(search)) &&
+        (listing.price === null || (price >= minPrice && price <= maxPrice))
+      );
     });
-    return { listings, total: listings.length };
-  }
-  const response = await fetch(`${API}/listings?${params}`);
-  if (!response.ok) throw new Error('Не удалось загрузить объявления');
-  return response.json() as Promise<{ listings: Listing[]; total: number }>;
-}
-
-export async function getSeller(userId: string) {
-  if (DEMO_MODE) {
-    const listings = readDemoListings().filter((listing) => listing.user_id === userId);
-    if (!listings.length) throw new Error('Продавец не найден');
-    const first = listings[0];
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
     return {
-      seller: {
-        user_id: first.user_id,
-        username: first.username,
-        first_name: first.first_name,
-        photo_url: first.photo_url,
-      },
-      listings,
+      listings: filtered.slice((page - 1) * limit, page * limit),
+      page,
+      limit,
+      total: filtered.length,
     };
   }
-  const response = await fetch(`${API}/sellers/${encodeURIComponent(userId)}`);
-  if (!response.ok) throw new Error('Продавец не найден');
-  return response.json() as Promise<{ seller: { user_id: string; username: string; first_name: string; photo_url: string | null }; listings: Listing[] }>;
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.categoryCode) params.set('categoryCode', query.categoryCode);
+  if (query.subcategoryCode) params.set('subcategoryCode', query.subcategoryCode);
+  if (query.search) params.set('search', query.search);
+  if (query.minPrice !== undefined) params.set('minPrice', String(query.minPrice));
+  if (query.maxPrice !== undefined) params.set('maxPrice', String(query.maxPrice));
+  return request<PaginatedListings>(`/listings?${params.toString()}`);
 }
 
-export async function uploadFile(file: File) {
-  if (DEMO_MODE) return { token: `demo-${file.name}`, assetId: `demo-${Date.now()}-${Math.random()}` };
+export async function getListing(id: number): Promise<ListingDetail> {
+  if (DEMO_MODE) {
+    const listing = readDemoListings().find((item) => item.id === id);
+    if (!listing) throw new ApiError('listing.not_found', 'Listing not found');
+    return listing;
+  }
+  return request<ListingDetail>(`/listings/${id}`, { headers: initDataHeaders() });
+}
+
+export async function getListingStatus(id: number): Promise<ListingStatus> {
+  if (DEMO_MODE) {
+    return {
+      id,
+      status: 'published',
+      moderation_status: 'approved',
+      moderation_reason: null,
+      published: true,
+    };
+  }
+  return request<ListingStatus>(`/listings/${id}/status`, { headers: initDataHeaders() });
+}
+
+export async function getSeller(userId: string): Promise<{
+  seller: { id: string; username: string; first_name: string; photo_url: string | null };
+  listings: Listing[];
+  is_owner: boolean;
+}> {
+  if (DEMO_MODE) {
+    const listings = readDemoListings().filter((listing) => listing.seller.id === userId);
+    if (!listings.length && userId !== DEMO_SELLER.id) {
+      throw new ApiError('seller.not_found', 'Seller not found');
+    }
+    return {
+      seller: listings[0]?.seller || DEMO_SELLER,
+      listings,
+      is_owner: userId === DEMO_SELLER.id,
+    };
+  }
+  return request(`/sellers/${encodeURIComponent(userId)}`, { headers: initDataHeaders() });
+}
+
+export async function uploadFile(file: File): Promise<{ assetId: string }> {
+  if (DEMO_MODE) return { assetId: `demo-${Date.now()}` };
   const form = new FormData();
   form.append('file', file);
-  const response = await fetch(`${API}/upload`, {
+  return request<{ assetId: string }>('/upload', {
     method: 'POST',
     headers: initDataHeaders(),
     body: form,
   });
-  if (!response.ok) throw new Error((await response.json()).error || 'Не удалось загрузить фото');
-  return response.json() as Promise<{ token: string; assetId: string }>;
 }
 
-export async function createListing(body: Record<string, unknown>) {
+export async function createListing(input: CreateListingInput): Promise<{ id: number; status: string }> {
   if (DEMO_MODE) {
-    const categories = DEMO_CATEGORIES;
-    const category = categories.find((item) => item.value === body.category || item.label === body.category);
-    const listings = readDemoListings();
-    const listing: Listing = {
-      id: Date.now(),
-      user_id: '42',
-      username: 'demo_seller',
-      first_name: 'Демо-продавец',
-      photo_url: null,
-      title: String(body.title),
-      description: String(body.description),
-      price: body.price == null ? null : String(body.price),
-      category: category?.label || String(body.category),
-      subcategory: body.subcategory ? String(body.subcategory) : null,
-      phone: String(body.phone),
-      image_tokens: [],
-      is_sold: false,
-      created_at: new Date().toISOString(),
-    };
-    localStorage.setItem(DEMO_LISTINGS_KEY, JSON.stringify([listing, ...listings]));
-    return { ok: true, listing };
+    const listing = demoCreateListing(input);
+    return { id: listing.id, status: listing.status };
   }
-  const response = await fetch(`${API}/listings`, {
+  return request<{ id: number; status: string }>('/listings', {
     method: 'POST',
     headers: { ...initDataHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(input),
   });
-  if (!response.ok) throw new Error((await response.json()).error || 'Не удалось создать объявление');
-  return response.json();
 }
+
+export async function markListingSold(listingId: number): Promise<Listing> {
+  if (DEMO_MODE) {
+    const listings = readDemoListings();
+    const updated = listings.map((listing) =>
+      listing.id === listingId ? { ...listing, is_sold: true } : listing
+    );
+    const listing = updated.find((item) => item.id === listingId);
+    if (!listing) throw new ApiError('listing.not_found', 'Listing not found');
+    writeDemoListings(updated);
+    return listing;
+  }
+  const result = await request<{ listing: Listing }>(`/listings/${listingId}/sold`, {
+    method: 'PATCH',
+    headers: initDataHeaders(),
+  });
+  return result.listing;
+}
+
+export async function adminRequest<T>(
+  token: string | null,
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  if (DEMO_MODE) throw new ApiError('demo.unsupported', 'Admin is not available in demo');
+  const headers: Record<string, string> = {
+    ...(token ? { Authorization: `Bearer ${token}` } : initDataHeaders()),
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  return request<T>(path, { ...options, headers });
+}
+
+export async function getAdminMe(token: string | null = null): Promise<AdminMe | null> {
+  if (DEMO_MODE) return { role: null, maxUserId: '42', via: 'initData' };
+  try {
+    return await adminRequest<AdminMe>(token, '/admin/me');
+  } catch (error) {
+    if (error instanceof ApiError && ['auth.invalid', 'auth.missing', 'auth.expired'].includes(error.code)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export type {
+  AdminAction,
+  AdminCategory,
+  AdminMe,
+  AdminUser,
+  Category,
+  Listing,
+  ListingDetail,
+  ModerationRule,
+  SyncLog,
+  SyncRule,
+  VkGroup,
+};

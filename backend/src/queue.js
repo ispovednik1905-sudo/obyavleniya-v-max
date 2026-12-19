@@ -1,0 +1,94 @@
+import { Queue } from 'bullmq';
+import IORedis from 'ioredis';
+
+export const QUEUE_NAME = 'obyavleniya-max';
+
+export const JOB_NAMES = {
+  publishListing: 'publish_listing',
+  maxToVk: 'max_to_vk',
+  vkToMax: 'vk_to_max',
+  markSold: 'mark_sold',
+  hideListing: 'hide_listing',
+  cleanupMedia: 'cleanup_media',
+  retention: 'retention',
+};
+
+export function createRedisConnection(config, options = {}) {
+  return new IORedis(config.redisUrl, {
+    maxRetriesPerRequest: null,
+    enableReadyCheck: true,
+    ...options,
+  });
+}
+
+export function createQueue(connection) {
+  return new Queue(QUEUE_NAME, {
+    connection,
+    defaultJobOptions: {
+      attempts: 5,
+      backoff: { type: 'exponential', delay: 2000 },
+      removeOnComplete: 1000,
+      removeOnFail: 5000,
+    },
+  });
+}
+
+async function replaceIfFinished(queue, jobId) {
+  const existing = await queue.getJob(jobId);
+  if (!existing) return;
+  const state = await existing.getState();
+  if (state === 'completed' || state === 'failed') {
+    await existing.remove().catch(() => {});
+  }
+}
+
+export async function enqueueListingPublish(queue, listingId) {
+  const jobId = `publish-${listingId}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(JOB_NAMES.publishListing, { listingId: Number(listingId) }, { jobId });
+}
+
+export async function enqueueMaxToVk(queue, { listingId, ruleId }) {
+  const jobId = `max-${listingId}-rule-${ruleId}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.maxToVk,
+    { listingId: Number(listingId), ruleId: Number(ruleId) },
+    { jobId }
+  );
+}
+
+export async function enqueueVkToMax(queue, { ruleId, eventId, groupId, post }) {
+  const jobId = `vk-${groupId}-${ruleId}-${String(post.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.vkToMax,
+    { ruleId: Number(ruleId), eventId, groupId: String(groupId), post },
+    { jobId }
+  );
+}
+
+export async function enqueueMarkSold(queue, listingId) {
+  const jobId = `sold-${listingId}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(JOB_NAMES.markSold, { listingId: Number(listingId) }, { jobId });
+}
+
+export async function enqueueHideListing(queue, listingId) {
+  const jobId = `hide-${listingId}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(JOB_NAMES.hideListing, { listingId: Number(listingId) }, { jobId });
+}
+
+export async function scheduleRecurringJobs(queue) {
+  await queue.upsertJobScheduler(
+    'cleanup-media-hourly',
+    { pattern: '0 * * * *' },
+    { name: JOB_NAMES.cleanupMedia, data: {} }
+  );
+  await queue.upsertJobScheduler(
+    'retention-daily',
+    { pattern: '30 3 * * *' },
+    { name: JOB_NAMES.retention, data: {} }
+  );
+}

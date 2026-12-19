@@ -1,101 +1,103 @@
 # Объявления в МАКС
 
-Mini App для размещения и поиска объявлений с backend на Fastify и интерфейсом на React/Vite.
+Production-версия Mini App для размещения и поиска объявлений: React/Vite, Fastify, PostgreSQL, Redis, BullMQ, публикация в MAX и синхронизация с VK.
 
 ## Возможности
 
-- автоматическая публикация объявления после отправки формы;
-- до 10 изображений;
-- иерархические категории и подкатегории;
-- поиск по категории, цене и тексту;
-- профиль продавца с его объявлениями;
-- цена в рублях или статус «Бесплатно»;
-- нижняя навигация: Поиск, Создать, Профиль.
+- размещение объявления с телефоном и согласием на публикацию (152-ФЗ);
+- до 10 фотографий: потоковая загрузка, `sharp` (≤ 2000 px, без EXIF), magic bytes;
+- категории и подкатегории из БД, редактируются в админке без деплоя;
+- асинхронная публикация через outbox: `POST /api/listings` → `202`, пост создаёт воркер;
+- авто-модерация по правилам (term/regex/category), очередь ручной проверки;
+- роли MAX (`admin`, `moderator`) + аварийный `ADMIN_TOKEN`;
+- несколько сообществ VK с шифрованием токенов (AES-256-GCM);
+- «Продано» правит пост MAX, VK — best-effort;
+- демо-режим GitHub Pages без backend.
 
 ## Структура
 
 ```text
-backend/  API, PostgreSQL, адаптеры загрузки и публикации в MAX
-frontend/ React/Vite Mini App
+backend/   Fastify API, воркер, миграции, тесты
+frontend/  React/Vite Mini App, i18n (ru.ts)
+infra/     nginx, CA Минцифры, postgres init, systemd backup
+scripts/   bootstrap VPS и бэкап
+docs/      legal-документы
 ```
 
-## Быстрый запуск
+## Локальная разработка
 
-Требуются Node.js 20+, npm и PostgreSQL 15+.
+Требуются Node.js 22+, PostgreSQL 16+ и Redis.
 
 ```bash
 cp .env.example .env
-npm install
+npm ci
 npm run db:migrate
-npm run dev
+npm run dev        # api + worker + frontend
 ```
 
-Frontend будет доступен на `http://localhost:5173`, API — на `http://localhost:3000`.
+Frontend: `http://localhost:5173`, API: `http://localhost:3000`. Для локального входа без MAX задайте `ALLOW_DEV_AUTH=true` (только вне production).
 
-Для продакшена:
+## Тесты и проверки
 
 ```bash
-npm run build
+npm run lint
+npm run typecheck
+npm test              # unit + integration (нужен TEST_DATABASE_URL)
+npm run test:coverage
+npm run build -w frontend
 ```
 
-## Публичное демо
+Интеграционные тесты пропускаются, если `TEST_DATABASE_URL` не задан. В CI поднимается `postgres:16`, миграции применяются до тестов.
 
-При отправке изменений в `main` GitHub Actions публикует frontend на GitHub Pages:
-`https://ispovednik1905-sudo.github.io/obyavleniya-v-max/`.
+## Миграции
 
-Это демонстрационный режим без backend и без публикации в MAX. Начальное объявление показывается для примера; созданные объявления и отметки «Продано» сохраняются только в `localStorage` браузера. Для реальной публикации запустите backend и PostgreSQL по настройкам ниже.
+Версионированные SQL-файлы в `backend/migrations/`, учёт в `schema_migrations`.
 
-## Переменные окружения
+```bash
+npm run db:migrate
+npm run db:migrate:dry
+```
 
-- `DATABASE_URL` — строка подключения PostgreSQL;
-- `MAX_BOT_TOKEN` — токен бота;
-- `MAX_BOT_USERNAME` — username бота для кнопки `open_app`;
-- `PUBLISH_CHAT_ID` — ID канала или чата;
-- `MINI_APP_URL` — публичный URL Mini App;
-- `MAX_UPLOAD_URL` — endpoint подготовки загрузки изображений;
-- `MAX_MESSAGES_URL` — endpoint отправки сообщений;
-- `MAX_API_AUTH_SCHEME` — необязательная схема заголовка авторизации;
-- `VITE_API_URL` — базовый URL backend для frontend.
-- `ADMIN_TOKEN` — длинный секрет администратора для вкладки синхронизации;
-- `REDIS_URL` — Redis для очереди BullMQ;
-- `SYNC_ENABLED` — включить обработчики синхронизации (`true` только после настройки всех credential);
-- `MEDIA_DIRECTORY` — постоянная директория исходных загруженных изображений;
-- `VK_ACCESS_TOKEN` — пользовательский VK access token с правами публикации на стене и загрузки фото;
-- `VK_SERVICE_KEY` — необязательный ключ приложения, если позже понадобится читать стену через VK API;
-- `VK_API_VERSION` — версия VK API (по умолчанию `5.199`);
-- `VK_API_URL` — адрес VK API (по умолчанию `https://api.vk.com/method`);
-- `VK_CONFIRMATION_CODE` и `VK_CALLBACK_SECRET` — подтверждение и секрет VK Callback API.
-- `MAX_ALERT_CHAT_ID` — чат администратора, куда отправляются уведомления о 403/429.
+`009_cleanup_legacy_columns` удаляет устаревшие колонки; при необходимости отложите её через `MIGRATE_SKIP_CLEANUP=true`.
 
-Не коммитьте `.env`, токены или ID каналов.
-Сгенерируйте `ADMIN_TOKEN` случайным значением (например, `openssl rand -hex 32`). В production включайте `SYNC_ENABLED=true` только после настройки PostgreSQL, Redis и секретов VK/MAX.
+## API (основное)
 
-## API
+- `GET /api/health`, `GET /api/ready`
+- `GET /api/public-config`, `GET /api/categories`
+- `GET /api/listings`, `GET /api/listings/:id`, `GET /api/sellers/:userId`
+- `GET /api/media/:assetId`
+- `POST /api/upload` (auth MAX, 1 файл ≤ 10 МБ)
+- `POST /api/listings` (auth, `clientRequestId` идемпотентен)
+- `PATCH /api/listings/:id/sold`, `GET /api/listings/:id/status`
+- `POST /api/webhook/vk`
+- `GET/POST/PATCH/DELETE /api/sync-rules`, `GET /api/sync-logs`
+- `GET/POST/PATCH/DELETE /api/admin/categories|vk-groups|moderation-rules|users`
+- `GET /api/moderation/queue`, `POST /api/moderation/:id/approve|reject|hide`
+- `GET /api/admin/me`, `GET /api/admin/actions`
 
-- `GET /api/health`
-- `GET /api/categories`
-- `POST /api/upload`
-- `POST /api/listings`
-- `PATCH /api/listings/:id/sold` — отметить объявление проданным (только владелец);
-- `GET /api/listings?category=&subcategory=&minPrice=&maxPrice=&search=&page=&limit=`
-- `GET /api/sellers/:userId`
-- `GET/POST /api/sync-rules` — список и создание правил (Bearer `ADMIN_TOKEN`);
-- `PATCH/DELETE /api/sync-rules/:id` — изменение и удаление правила (Bearer `ADMIN_TOKEN`);
-- `GET /api/sync-logs` — последние 100 операций (Bearer `ADMIN_TOKEN`);
-- `POST /webhook/vk` — VK Callback API; confirmation возвращает `VK_CONFIRMATION_CODE`.
+Ошибки возвращаются как `{ code, message }`; русские тексты живут только в `frontend/src/i18n/ru.ts`.
 
-Клиент передаёт данные авторизации MAX в заголовке `X-Max-Init-Data`.
-У объявлений есть отметка `is_sold`: владелец ставит её из своего профиля; отметка видна также в поиске.
+## Администрирование
 
-## Синхронизация MAX ↔ VK
+1. Откройте Mini App, запомните свой MAX ID (виден в админке).
+2. Добавьте первого администратора под `ADMIN_TOKEN`:
+   `POST /api/admin/users {"maxUserId":"<id>","role":"admin"}`.
+3. Дальше админка доступна по `X-Max-Init-Data`; `ADMIN_TOKEN` остаётся break-glass и ограничен 10 неудачными попытками в минуту на IP.
 
-1. Запустите Redis и выполните `npm run db:migrate`.
-2. Заполните серверный `.env`; `SYNC_ENABLED=true` проверяет наличие обязательных секретов при запуске.
-3. В Mini App откройте «Синхронизация», введите `ADMIN_TOKEN` и создайте правило по паре ID MAX-чата и VK-сообщества. Выберите направление и хэштег (по умолчанию `#объявление`).
-4. В настройках Callback API сообщества VK укажите публичный HTTPS URL backend `/webhook/vk`, введите confirmation code и secret, включите событие `wall_post_new`.
-5. MAX→VK публикует только объявления Mini App, для которых настроено подходящее правило. Исходные фото сохраняются в `MEDIA_DIRECTORY` и используются при загрузке в VK.
-6. VK→MAX пересылает записи Callback API только при совпадении хэштега и направления правила. Пары публикаций, Callback `event_id`, журнал, повторы очереди и ограничения частоты обрабатываются backend.
+Сообщества VK добавляются в админке: токен и callback-секрет шифруются `SECRETS_KEY`, confirmation code хранится открыто.
 
-Воркер обрабатывает задачи последовательно: публикации в VK разделены интервалом не менее секунды, а публикации в MAX — интервалом не менее 500 мс для каждого чата. Ограничители также учитывают исходную публикацию объявления и уведомления, а не только пересылки синхронизации. Вкладка GitHub Pages остаётся демонстрацией и не подключена к Redis/backend, поэтому реальная синхронизация возможна только на развернутой серверной версии по HTTPS.
+## Деплой
 
-Контракты внешних API должны быть проверены на используемых аккаунтах/версиях VK и MAX перед production-включением. Документационные сайты платформ были недоступны из среды разработки при добавлении адаптеров; production end-to-end проверка требует настоящих credentials и групп.
+Production: `https://kilocloud.online` (VPS, Docker Compose, nginx, Let's Encrypt). Пошаговый runbook, переменные и откат — в [DEPLOY.md](DEPLOY.md), безопасность и ротация — в [SECURITY.md](SECURITY.md).
+
+Исходящие вызовы `platform-api2.max.ru` требуют Russian Trusted Root CA: сертификат ставится в образы и на хост, Node использует `NODE_EXTRA_CA_CERTS`. Не отключайте проверку TLS (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`).
+
+## Документы
+
+- `docs/legal/privacy-policy.md` — политика обработки ПД;
+- `docs/legal/phone-consent.md` — согласие на публикацию телефона;
+- `docs/legal/listing-rules.md` — правила площадки;
+- `docs/legal/rkn-notification.md` — уведомление РКН;
+- `docs/legal/owner-requisites-template.md` — реквизиты владельца.
+
+Документы требуют финальной проверки юристом.

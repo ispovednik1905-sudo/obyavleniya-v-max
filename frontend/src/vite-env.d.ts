@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_DEMO_MODE?: string;
+  readonly VITE_API_URL?: string;
 }
 
 interface ImportMeta {
@@ -15,11 +16,14 @@ declare global {
       close: () => void;
       initData?: string;
       initDataUnsafe?: {
+        start_param?: string;
         user?: {
           id: number;
           username?: string;
           first_name?: string;
+          last_name?: string;
           photo_url?: string;
+          language_code?: string;
         };
       };
     };

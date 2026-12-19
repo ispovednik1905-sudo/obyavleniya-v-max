@@ -1,0 +1,130 @@
+name: obyavleniya-max
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend-environment: &backend-environment
+  NODE_ENV: ${NODE_ENV:-production}
+  DATABASE_URL: postgres://ads_user:${POSTGRES_PASSWORD}@postgres:5432/obyavleniya_max
+  REDIS_URL: redis://redis:6379
+  MEDIA_DIRECTORY: /data/media
+  TRUST_PROXY: "true"
+  TZ: Europe/Moscow
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: obyavleniya_max
+      POSTGRES_USER: ads_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: Europe/Moscow
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ads_user -d obyavleniya_max"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    mem_limit: 1g
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    mem_limit: 256m
+    logging: *default-logging
+
+  migrate:
+    profiles: ["tools"]
+    image: obyavleniya-max-api:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: build
+    command: ["npm", "run", "migrate", "-w", "backend"]
+    env_file:
+      - .env
+    environment: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    mem_limit: 512m
+    logging: *default-logging
+
+  api:
+    image: obyavleniya-max-api:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment: *backend-environment
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./data/media:/data/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+        required: false
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+
+  worker:
+    image: obyavleniya-max-worker:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "backend/src/worker.js"]
+    env_file:
+      - .env
+    environment: *backend-environment
+    volumes:
+      - ./data/media:/data/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+        required: false
+    mem_limit: 512m
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  redisdata:

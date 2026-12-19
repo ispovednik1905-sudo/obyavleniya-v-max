@@ -1,43 +1,86 @@
 import crypto from 'node:crypto';
-import { waitForTargetRateLimit } from './rate-limiter.js';
+import { waitForMaxRateLimit } from './rate-limiter.js';
+import { backendMessages } from './i18n/ru.js';
 
-export function verifyInitData(initData, botToken, nodeEnv = 'production') {
+export const MAX_TEXT_LIMIT = 4000;
+export const MAX_DESCRIPTION_LIMIT = 3000;
+export const MAX_TITLE_LIMIT = 200;
+export const MAX_IMAGES = 10;
+
+export function verifyInitDataDetailed(initData, botToken, options = {}) {
+  const {
+    nodeEnv = 'production',
+    maxAgeSeconds = 600,
+    allowDevAuth = false,
+    nowSeconds = Math.floor(Date.now() / 1000),
+  } = options;
+
   if (!initData) {
-    return nodeEnv === 'development'
-      ? { id: 'dev-user', username: 'developer', first_name: 'Developer', photo_url: '' }
-      : null;
+    if (allowDevAuth && nodeEnv !== 'production') {
+      return {
+        ok: true,
+        reason: 'dev',
+        user: { id: 'dev-user', username: 'developer', first_name: 'Developer', photo_url: '' },
+      };
+    }
+    return { ok: false, reason: 'missing' };
   }
+  if (!botToken) return { ok: false, reason: 'invalid' };
+
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
   params.delete('hash');
   const userJson = params.get('user');
-  if (!userJson) return null;
+  const authDateRaw = params.get('auth_date');
+  if (!hash || !userJson || !authDateRaw) return { ok: false, reason: 'invalid' };
 
   let user;
   try {
     user = JSON.parse(userJson);
   } catch {
-    return null;
+    return { ok: false, reason: 'invalid' };
+  }
+  if (!user || user.id === undefined || user.id === null) return { ok: false, reason: 'invalid' };
+
+  const entries = [...params.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const checkString = entries.map(([key, value]) => `${key}=${value}`).join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const calculated = crypto.createHmac('sha256', secret).update(checkString).digest('hex');
+
+  let received;
+  try {
+    received = Buffer.from(hash, 'hex');
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+  const calculatedBuffer = Buffer.from(calculated, 'hex');
+  if (
+    received.length !== calculatedBuffer.length ||
+    !crypto.timingSafeEqual(received, calculatedBuffer)
+  ) {
+    return { ok: false, reason: 'invalid' };
   }
 
-  if (botToken && hash) {
-    const entries = [...params.entries()].sort(([a], [b]) => a.localeCompare(b));
-    const checkString = entries.map(([key, value]) => `${key}=${value}`).join('\n');
-    const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
-    const calculated = crypto.createHmac('sha256', secret).update(checkString).digest('hex');
-    const received = Buffer.from(hash, 'hex');
-    const calculatedBuffer = Buffer.from(calculated, 'hex');
-    if (received.length !== calculatedBuffer.length || !crypto.timingSafeEqual(received, calculatedBuffer)) return null;
-  } else if (nodeEnv === 'production') {
-    return null;
-  }
+  const authDate = Number(authDateRaw);
+  if (!Number.isFinite(authDate)) return { ok: false, reason: 'invalid' };
+  if (authDate > nowSeconds + 60) return { ok: false, reason: 'future' };
+  if (nowSeconds - authDate > maxAgeSeconds) return { ok: false, reason: 'expired' };
 
   return {
-    id: String(user.id),
-    username: user.username || '',
-    first_name: user.first_name || '',
-    photo_url: user.photo_url || '',
+    ok: true,
+    user: {
+      id: String(user.id),
+      username: typeof user.username === 'string' ? user.username : '',
+      first_name: typeof user.first_name === 'string' ? user.first_name : '',
+      photo_url: typeof user.photo_url === 'string' ? user.photo_url : '',
+      language_code: typeof user.language_code === 'string' ? user.language_code : 'ru',
+    },
   };
+}
+
+export function verifyInitData(initData, botToken, options = {}) {
+  const result = verifyInitDataDetailed(initData, botToken, options);
+  return result.ok ? result.user : null;
 }
 
 function authHeader(token) {
@@ -46,10 +89,132 @@ function authHeader(token) {
   return { Authorization: scheme ? `${scheme} ${token}` : token };
 }
 
-export async function uploadImage(buffer, filename, mimeType, token, uploadUrl) {
+export function escapeMarkdown(value) {
+  return String(value ?? '').replace(/[*_~`[\]]/g, '\\$&');
+}
+
+export function formatPrice(price) {
+  if (price === null || price === undefined) return backendMessages.post.priceFree;
+  return backendMessages.post.price(Number(price).toLocaleString('ru-RU'));
+}
+
+export function buildListingText(listing) {
+  const lines = [`**${escapeMarkdown(listing.title)}**`];
+  if (listing.description) lines.push('', escapeMarkdown(listing.description));
+  lines.push(
+    '',
+    formatPrice(listing.price),
+    backendMessages.post.category(listing.category_label, listing.subcategory_label),
+    backendMessages.post.phone(escapeMarkdown(listing.phone)),
+    backendMessages.post.seller(
+      listing.seller_username
+        ? `@${escapeMarkdown(listing.seller_username)}`
+        : escapeMarkdown(listing.seller_first_name || '')
+    ),
+    backendMessages.post.ageRating(listing.age_rating || '0+')
+  );
+  return lines.join('\n');
+}
+
+export function buildListingAttachments({ imageTokens = [], botUsername, sellerId }) {
+  const attachments = imageTokens
+    .filter(Boolean)
+    .slice(0, MAX_IMAGES)
+    .map((token) => ({ type: 'image', payload: { token } }));
+
+  const webApp = botUsername || '';
+  const buttons = [];
+  if (sellerId) {
+    buttons.push({
+      type: 'open_app',
+      text: backendMessages.buttons.sellerProfile,
+      web_app: webApp,
+      payload: `user_${String(sellerId).replace(/[^\w-]/g, '')}`,
+    });
+  }
+  buttons.push({
+    type: 'open_app',
+    text: backendMessages.buttons.createListing,
+    web_app: webApp,
+  });
+
+  attachments.push({
+    type: 'inline_keyboard',
+    payload: { buttons: [buttons] },
+  });
+  return attachments;
+}
+
+export function assertMaxText(text) {
+  if (typeof text !== 'string' || text.length > MAX_TEXT_LIMIT) {
+    const error = new Error(`MAX message exceeds ${MAX_TEXT_LIMIT} characters`);
+    error.code = 'max.text_too_long';
+    throw error;
+  }
+}
+
+function isAttachmentNotReady(status, bodyText) {
+  return status === 400 && /attachment\.not\.ready/i.test(bodyText || '');
+}
+
+export async function publishMaxMessage(
+  { chatId, text, attachments = [], format = 'markdown' },
+  token,
+  messagesUrl,
+  options = {}
+) {
+  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and target chat ID are required');
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit, retryDelays = [500, 1000, 2000, 4000, 8000] } =
+    options;
+  assertMaxText(text);
+
+  const url = new URL(messagesUrl);
+  url.searchParams.set('chat_id', String(chatId));
+  const body = JSON.stringify({ text, attachments, format });
+
+  await limiter(chatId);
+  let lastError;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+      body,
+    });
+    const responseText = await response.text();
+    let result;
+    try {
+      result = responseText ? JSON.parse(responseText) : null;
+    } catch {
+      result = null;
+    }
+
+    if (response.ok && !result?.code && !result?.error) {
+      return {
+        result,
+        message: result?.message ?? null,
+        mid: result?.message?.mid ? String(result.message.mid) : null,
+      };
+    }
+    if (attempt < retryDelays.length && isAttachmentNotReady(response.status, responseText)) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      continue;
+    }
+    lastError = new Error(
+      `MAX publish failed: ${response.status} ${responseText.slice(0, 1000)}`
+    );
+    lastError.status = response.status;
+    lastError.maxCode = result?.code || result?.error?.code;
+    throw lastError;
+  }
+  throw lastError || new Error('MAX publish failed');
+}
+
+export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, options = {}) {
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit } = options;
   if (!token) throw new Error('MAX_BOT_TOKEN is required');
   if (!filename) throw new Error('Filename is required');
-  const prepared = await fetch(uploadUrl, {
+  await limiter('uploads');
+  const prepared = await fetchImpl(uploadUrl, {
     method: 'POST',
     headers: authHeader(token),
   });
@@ -63,7 +228,7 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl) 
 
   const form = new FormData();
   form.append('data', new Blob([buffer], { type: mimeType }), filename);
-  const uploaded = await fetch(data.url, { method: 'POST', body: form });
+  const uploaded = await fetchImpl(data.url, { method: 'POST', body: form });
   if (!uploaded.ok) {
     const error = new Error(`MAX image upload failed: ${uploaded.status}`);
     error.status = uploaded.status;
@@ -74,56 +239,56 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl) 
   return result.token;
 }
 
-export async function publishMaxMessage({ chatId, text, attachments = [] }, token, messagesUrl) {
-  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and target chat ID are required');
-  await waitForTargetRateLimit('max', chatId);
-  const response = await fetch(messagesUrl, {
-    method: 'POST',
+export async function editMaxMessage(
+  { messageId, text, attachments = [], format = 'markdown', chatId },
+  token,
+  messagesUrl,
+  options = {}
+) {
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit } = options;
+  if (!token || !messageId) throw new Error('MAX_BOT_TOKEN and message ID are required');
+  assertMaxText(text);
+  const url = new URL(messagesUrl);
+  url.searchParams.set('message_id', String(messageId));
+  if (chatId) url.searchParams.set('chat_id', String(chatId));
+  await limiter(chatId || messageId);
+  const response = await fetchImpl(url, {
+    method: 'PUT',
     headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, attachments }),
+    body: JSON.stringify({ text, attachments, format }),
   });
   if (!response.ok) {
-    const error = new Error(`MAX publish failed: ${response.status} ${await response.text()}`);
+    const error = new Error(`MAX message edit failed: ${response.status} ${await response.text()}`);
     error.status = response.status;
     throw error;
   }
-  const result = await response.json();
-  if (result?.code || result?.error) {
-    const error = new Error(`MAX API error: ${JSON.stringify(result.error || result)}`);
-    error.status = Number(result.status || result.code) || undefined;
-    throw error;
-  }
-  return result;
+  return response.json().catch(() => null);
 }
 
-export async function publishListing(listing, token, messagesUrl, miniAppUrl, chatId, botUsername) {
-  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and PUBLISH_CHAT_ID are required');
-  const price = listing.price == null
-    ? 'Бесплатно'
-    : `${Number(listing.price).toLocaleString('ru-RU')} ₽`;
-  const text = [
-    `**${listing.title}**`,
-    '',
-    listing.description,
-    '',
-    `💰 Цена: ${price}`,
-    `📂 Категория: ${listing.category}${listing.subcategory ? ` / ${listing.subcategory}` : ''}`,
-    `📞 Телефон: ${listing.phone}`,
-    `👤 Продавец: ${listing.username ? `@${listing.username}` : listing.first_name}`,
-  ].join('\n');
-
-  const attachments = [];
-  const tokens = Array.isArray(listing.image_tokens) ? listing.image_tokens : [];
-  if (tokens[0]) attachments.push({ type: 'image', payload: { token: tokens[0] } });
-  attachments.push({
-    type: 'inline_keyboard',
-    payload: {
-      buttons: [[
-        { type: 'open_app', text: 'Профиль продавца', web_app: botUsername || miniAppUrl.replace(/\/$/, '') },
-        { type: 'open_app', text: 'Разместить объявление', web_app: botUsername || miniAppUrl.replace(/\/$/, '') },
-      ]],
-    },
+export async function deleteMaxMessage(messageId, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch } = options;
+  const url = new URL(messagesUrl);
+  url.searchParams.set('message_id', String(messageId));
+  const response = await fetchImpl(url, {
+    method: 'DELETE',
+    headers: authHeader(token),
   });
+  if (!response.ok && response.status !== 404) {
+    const error = new Error(`MAX message delete failed: ${response.status} ${await response.text()}`);
+    error.status = response.status;
+    throw error;
+  }
+  return true;
+}
 
-  return publishMaxMessage({ chatId, text, attachments }, token, messagesUrl);
+export async function publishListing(listing, token, messagesUrl, options = {}) {
+  const { chatId, botUsername } = options;
+  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and PUBLISH_CHAT_ID are required');
+  const text = buildListingText(listing);
+  const attachments = buildListingAttachments({
+    imageTokens: listing.image_tokens || [],
+    botUsername: botUsername || '',
+    sellerId: listing.user_id,
+  });
+  return publishMaxMessage({ chatId, text, attachments }, token, messagesUrl, options);
 }
