@@ -30,6 +30,7 @@ docs/      legal-документы
 
 ```bash
 cp .env.example .env
+# поправьте DATABASE_URL/REDIS_URL под локальные порты, задайте POSTGRES_PASSWORD и SECRETS_KEY
 npm ci
 npm run db:migrate
 npm run dev        # api + worker + frontend

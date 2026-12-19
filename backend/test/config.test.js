@@ -40,6 +40,29 @@ test('ALLOW_DEV_AUTH is forbidden in production', () => {
   );
 });
 
+test('production rejects a weak ADMIN_TOKEN and a malformed SECRETS_KEY', () => {
+  const production = {
+    ...base,
+    NODE_ENV: 'production',
+    MAX_BOT_TOKEN: 'token',
+    MAX_BOT_USERNAME: 'bot',
+    PUBLISH_CHAT_ID: '1',
+    MINI_APP_URL: 'https://example.com/',
+    ADMIN_TOKEN: 'short',
+    SECRETS_KEY: 'not-a-key',
+    CORS_ORIGINS: 'https://example.com',
+  };
+  assert.throws(() => loadConfig(production), /SECRETS_KEY must be 32 bytes/);
+  assert.throws(
+    () =>
+      loadConfig({
+        ...production,
+        SECRETS_KEY: Buffer.alloc(32, 1).toString('base64'),
+      }),
+    /ADMIN_TOKEN must contain at least 32 characters/
+  );
+});
+
 test('development config gets sane defaults', () => {
   const config = loadConfig({ ...base, NODE_ENV: 'development' });
   assert.equal(config.port, 3000);

@@ -58,13 +58,22 @@ export function loadConfig(env = process.env) {
       'PUBLISH_CHAT_ID',
       'MINI_APP_URL',
       'ADMIN_TOKEN',
+      'SECRETS_KEY',
       'CORS_ORIGINS',
     ]) {
       required(env, name);
     }
   }
-  if (!optional(env, 'SECRETS_KEY')) {
+
+  const secretsKey = optional(env, 'SECRETS_KEY');
+  if (!secretsKey) {
     console.warn('SECRETS_KEY is empty: VK secrets cannot be stored until it is configured');
+  } else if (Buffer.from(secretsKey, 'base64').length !== 32) {
+    throw new Error('SECRETS_KEY must be 32 bytes encoded as base64');
+  }
+  const adminToken = optional(env, 'ADMIN_TOKEN');
+  if (isProduction && adminToken && adminToken.length < 32) {
+    throw new Error('ADMIN_TOKEN must contain at least 32 characters in production');
   }
 
   const corsOrigins = optional(
@@ -89,7 +98,7 @@ export function loadConfig(env = process.env) {
     miniAppUrl: optional(env, 'MINI_APP_URL'),
     uploadUrl: optional(env, 'MAX_UPLOAD_URL', 'https://platform-api2.max.ru/uploads?type=image'),
     messagesUrl: optional(env, 'MAX_MESSAGES_URL', 'https://platform-api2.max.ru/messages'),
-    adminToken: optional(env, 'ADMIN_TOKEN'),
+    adminToken,
     maxAlertChatId: optional(env, 'MAX_ALERT_CHAT_ID'),
     maxAuthMaxAgeSeconds: parseInteger(env, 'MAX_AUTH_MAX_AGE_SECONDS', {
       min: 1,
@@ -97,7 +106,7 @@ export function loadConfig(env = process.env) {
       fallback: 600,
     }),
     allowDevAuth,
-    secretsKey: optional(env, 'SECRETS_KEY'),
+    secretsKey,
     secretsKeyVersion: parseInteger(env, 'SECRETS_KEY_VERSION', { min: 1, max: 1_000_000, fallback: 1 }),
     corsOrigins,
     trustProxy: parseTrustProxy(optional(env, 'TRUST_PROXY', 'false')),
