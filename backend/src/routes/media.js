@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { appErrors } from '../errors.js';
+import { isPathInside } from '../upload.js';
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export function registerMediaRoutes(app, ctx) {
-  const { pool, auth } = ctx;
+  const { pool, auth, config } = ctx;
 
   app.get(
     '/api/media/:assetId',
@@ -46,6 +47,7 @@ export function registerMediaRoutes(app, ctx) {
         allowed = Boolean(viewer && viewer.maxUser.id === asset.user_id);
       }
       if (!allowed) throw appErrors.mediaMissing();
+      if (!isPathInside(config.mediaDirectory, asset.file_path)) throw appErrors.mediaMissing();
 
       try {
         await fsp.access(asset.file_path);

@@ -221,6 +221,7 @@ export const ru: Record<string, string> = {
   'errors.validation.phone_consent': 'Подтвердите согласие на публикацию телефона.',
   'errors.validation.privacy_version': 'Версия согласия устарела. Обновите страницу.',
   'errors.validation.category': 'Выберите корректную категорию.',
+  'errors.validation.listing': 'Заполните заголовок и описание.',
   'errors.validation.images': 'Фотографии не найдены или принадлежат другому пользователю.',
   'errors.validation.file': 'Выберите файл изображения.',
   'errors.validation.duplicate': 'Такая запись уже существует.',

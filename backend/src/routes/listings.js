@@ -48,6 +48,11 @@ export function registerListingRoutes(app, ctx) {
       if (!listingRate.allow(maxUser.id)) throw appErrors.quotaExceeded('listings_rate');
 
       const body = request.body;
+      const title = String(body.title).trim();
+      const description = String(body.description).trim();
+      if (!title || !description) {
+        throw appErrors.validationField('listing', 'Title and description are required');
+      }
       if (body.phoneConsent !== true) {
         throw appErrors.validationField('phone_consent', 'Phone publishing consent is required');
       }
@@ -75,15 +80,25 @@ export function registerListingRoutes(app, ctx) {
       }
 
       const existing = await pool.query(
-        `SELECT id, status, moderation_status FROM listings
+        `SELECT id, status, moderation_status, category_code, max_message_id FROM listings
          WHERE user_id = $1 AND client_request_id = $2`,
         [maxUser.id, body.clientRequestId]
       );
       if (existing.rows.length) {
+        const row = existing.rows[0];
+        if (row.status === 'pending' && !row.max_message_id && queue) {
+          const categoryMode = await pool.query(
+            'SELECT moderation_mode FROM categories WHERE code = $1',
+            [row.category_code]
+          );
+          if (categoryMode.rows[0]?.moderation_mode !== 'strict') {
+            await enqueueListingPublish(queue, row.id);
+          }
+        }
         return reply.code(200).send({
-          id: Number(existing.rows[0].id),
-          status: existing.rows[0].status,
-          moderation_status: existing.rows[0].moderation_status,
+          id: Number(row.id),
+          status: row.status,
+          moderation_status: row.moderation_status,
         });
       }
 
@@ -93,8 +108,8 @@ export function registerListingRoutes(app, ctx) {
       }
 
       const moderation = await evaluateListingModeration(pool, {
-        title: body.title,
-        description: body.description,
+        title,
+        description,
         category_code: category.code,
         phone_normalized: phoneNormalized,
       });
@@ -109,8 +124,8 @@ export function registerListingRoutes(app, ctx) {
            RETURNING id`,
           [
             maxUser.id,
-            body.title,
-            body.description,
+            title,
+            description,
             body.price ?? null,
             phone,
             phoneNormalized,
@@ -146,8 +161,8 @@ export function registerListingRoutes(app, ctx) {
            RETURNING id, status`,
           [
             maxUser.id,
-            body.title,
-            body.description,
+            title,
+            description,
             body.price ?? null,
             phone,
             phoneNormalized,

@@ -394,12 +394,16 @@ export default function AdminPage() {
     code: string,
     patch: Partial<Pick<AdminCategory, 'label' | 'moderationMode' | 'ageRating' | 'enabled'>>
   ) {
-    await api(`/admin/categories/${encodeURIComponent(code)}`, {
-      method: 'PATCH',
-      body: categoryPatchPayload(patch),
-    });
-    toast(t('categories.saved'));
-    refresh();
+    try {
+      await api(`/admin/categories/${encodeURIComponent(code)}`, {
+        method: 'PATCH',
+        body: categoryPatchPayload(patch),
+      });
+      toast(t('categories.saved'));
+      refresh();
+    } catch (cause) {
+      setError(localizeError(cause));
+    }
   }
 
   async function deleteCategory(code: string) {

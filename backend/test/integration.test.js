@@ -42,13 +42,27 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
   });
 
   const jobs = [];
+  const scheduled = new Map();
   const queue = {
     async add(name, data, options) {
-      jobs.push({ name, data, jobId: options?.jobId });
-      return { id: options?.jobId || `${name}-${jobs.length}` };
+      const jobId = options?.jobId || `${name}-${jobs.length}`;
+      if (scheduled.has(jobId)) return scheduled.get(jobId);
+      const job = { id: jobId, name, data };
+      scheduled.set(jobId, job);
+      jobs.push({ name, data, jobId });
+      return job;
     },
-    async getJob() {
-      return null;
+    async getJob(jobId) {
+      const job = scheduled.get(jobId);
+      if (!job) return null;
+      return {
+        async getState() {
+          return 'waiting';
+        },
+        async remove() {
+          scheduled.delete(jobId);
+        },
+      };
     },
     async upsertJobScheduler() {},
   };
