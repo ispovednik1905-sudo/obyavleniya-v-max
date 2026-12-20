@@ -1,7 +1,8 @@
 # Деплой «Объявления в МАКС» на VPS
 
-Production-домен задаётся отдельно (nginx-шаблоны `infra/nginx/app*.template`, `APP_DOMAIN`;
-GitHub variable `APP_URL`). `kilocloud.online` отключён от приложения 20.12.2026.
+Целевой production-домен: `объявлениямакс.рф` (`xn--80abdmpndkhf6b8fzcf.xn--p1ai`).
+Он подключается через `infra/nginx/app*.template`, `scripts/setup-domain.sh` и GitHub variable `APP_URL`
+после настройки DNS. `kilocloud.online` отключён от приложения 20.12.2026.
 VPS #532723, Ubuntu 24.04. Соседний сервис «Такси Иван» (`taxi-max-backend.service`, `taxi_max`,
 `taxi-max.conf`, `taxi-max-backup.timer`) не трогаем.
 
@@ -49,10 +50,17 @@ sudo install -d -m 0755 -o 1000 -g 1000 /opt/obyavleniya-max/data/media
 ### 2.3. nginx и Let's Encrypt (новый домен)
 
 `kilocloud.online` отключён: его vhost заменён заглушкой (444 / `ssl_reject_handshake`),
-сертификат удалён. Для нового домена:
+сертификат удалён. После настройки DNS (A/AAAA для apex и `www`) подключение выполняется одной командой:
 
 ```bash
-APP_DOMAIN=app.example
+sudo scripts/setup-domain.sh xn--80abdmpndkhf6b8fzcf.xn--p1ai
+```
+
+Скрипт делает бэкап nginx, поднимает HTTP-only vhost, выпускает Let's Encrypt
+через webroot, включает полный TLS-vhost и перезагружает nginx. Ручной порядок:
+
+```bash
+APP_DOMAIN=xn--80abdmpndkhf6b8fzcf.xn--p1ai
 sudo tar -czf /root/nginx-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz /etc/nginx
 
 # 1. HTTP-only: ACME-челлендж и редирект, без ssl_* директив
