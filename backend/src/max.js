@@ -235,8 +235,25 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
     throw error;
   }
   const result = await uploaded.json();
-  if (!result.token) throw new Error('MAX image upload returned no token');
-  return result.token;
+  const attachmentToken = extractUploadedToken(result);
+  if (!attachmentToken) throw new Error('MAX image upload returned no token');
+  return attachmentToken;
+}
+
+export function extractUploadedToken(node, depth = 0) {
+  if (depth > 6 || !node || typeof node !== 'object') return null;
+  if (typeof node.token === 'string' && node.token.trim()) return node.token.trim();
+  if (node.photos && typeof node.photos === 'object') {
+    const fromPhotos = extractUploadedToken(node.photos, depth + 1);
+    if (fromPhotos) return fromPhotos;
+  }
+  for (const value of Object.values(node)) {
+    if (value && typeof value === 'object') {
+      const nested = extractUploadedToken(value, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
 }
 
 export async function editMaxMessage(

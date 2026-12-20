@@ -46,6 +46,13 @@ export function registerWebhookRoutes(app, ctx) {
     if (!eventId || !post?.id) {
       return reply.code(400).type('text/plain').send('invalid event');
     }
+    if (
+      (post.post_type && post.post_type !== 'post') ||
+      Number(post.is_pinned) === 1 ||
+      (Array.isArray(post.copy_history) && post.copy_history.length > 0)
+    ) {
+      return reply.type('text/plain').send('ok');
+    }
 
     const rulesResult = await pool.query(
       `SELECT r.* FROM sync_rules r
