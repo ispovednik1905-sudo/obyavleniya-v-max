@@ -103,8 +103,19 @@ CORS_ORIGINS=https://app.example
 TRUST_PROXY=1
 PRIVACY_VERSION=2026-12-01
 SYNC_ENABLED=false
+VK_CLIENT_ID=<id VK ID-приложения>
+VK_CLIENT_SECRET=<секрет VK ID-приложения>
+VK_REDIRECT_URI=https://app.example/api/admin/vk/oauth/callback
 IMAGE_TAG=dev
 ```
+
+Для подключения сообществ VK через «Войти через VK ID» создайте VK ID-приложение
+(`dev.vk.com`) с redirect URI `https://<APP_DOMAIN>/api/admin/vk/oauth/callback`
+и правами `wall, photos, groups, offline`. После заполнения `VK_CLIENT_ID`,
+`VK_CLIENT_SECRET`, `VK_REDIRECT_URI` перезапустите `api`/`worker`, откройте
+админку → «Сообщества VK» → «Войти через VK ID» и выберите сообщество.
+Для активации публикации MAX → VK задайте `PUBLISH_CHAT_ID`, `SYNC_ENABLED=true`
+и перезапустите сервисы.
 
 `NODE_ENV=production` требует заполненных `MAX_BOT_TOKEN`, `MAX_BOT_USERNAME`, `PUBLISH_CHAT_ID`, `MINI_APP_URL`, `ADMIN_TOKEN`, `CORS_ORIGINS`; без них `api` завершится с ошибкой конфигурации. Для промежуточного инфраструктурного smoke до получения токенов допускается `NODE_ENV=staging` (dev-auth выключен, публикация недоступна).
 

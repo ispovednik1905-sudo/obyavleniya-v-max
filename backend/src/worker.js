@@ -5,7 +5,13 @@ import { createSecretsFromEnv } from './secrets.js';
 import { createVkClient } from './vk.js';
 import { createMediaStorage } from './upload.js';
 import { createJobHandlers } from './jobs.js';
-import { QUEUE_NAME, createQueue, createRedisConnection, scheduleRecurringJobs } from './queue.js';
+import {
+  QUEUE_NAME,
+  computeRetryDelay,
+  createQueue,
+  createRedisConnection,
+  scheduleRecurringJobs,
+} from './queue.js';
 
 const config = loadConfig();
 if (!config.redisUrl) throw new Error('REDIS_URL is required');
@@ -29,7 +35,13 @@ const worker = new Worker(
     if (!handler) throw new Error(`Unknown job type: ${job.name}`);
     return handler(job);
   },
-  { connection: workerConnection, concurrency: 1 }
+  {
+    connection: workerConnection,
+    concurrency: 1,
+    settings: {
+      backoffStrategy: (attemptsMade, _type, error) => computeRetryDelay(attemptsMade, error),
+    },
+  }
 );
 
 worker.on('failed', (job, error) => {

@@ -117,6 +117,8 @@ export default function AdminPage() {
   });
 
   const [vkGroups, setVkGroups] = useState<VkGroup[]>([]);
+  const [vkOauthConfigured, setVkOauthConfigured] = useState(false);
+  const [vkOauthRedirectUri, setVkOauthRedirectUri] = useState('');
   const [vkForm, setVkForm] = useState({
     vkGroupId: '',
     name: '',
@@ -197,8 +199,16 @@ export default function AdminPage() {
         setSyncEnabled(rulesResponse.syncEnabled);
         setLogs(logsResponse.logs);
       } else if (tab === 'vk') {
-        const response = await api<{ groups: VkGroup[] }>('/admin/vk-groups');
-        if (!cancelled) setVkGroups(response.groups);
+        const response = await api<{
+          groups: VkGroup[];
+          oauthConfigured: boolean;
+          oauthRedirectUri: string;
+        }>('/admin/vk-groups');
+        if (!cancelled) {
+          setVkGroups(response.groups);
+          setVkOauthConfigured(Boolean(response.oauthConfigured));
+          setVkOauthRedirectUri(response.oauthRedirectUri || '');
+        }
       } else if (tab === 'categories') {
         const response = await api<{ categories: AdminCategory[] }>('/admin/categories');
         if (!cancelled) setCategories(response.categories);
@@ -288,6 +298,35 @@ export default function AdminPage() {
       toast(t('toast.deleted'));
       refresh();
     } catch (cause) {
+      setError(localizeError(cause));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!authed || tab !== 'vk') return undefined;
+    const onFocus = () => setRefreshKey((current) => current + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [authed, tab]);
+
+  async function startVkOAuth() {
+    setBusyId('vk-oauth');
+    setError(null);
+    const popup = window.WebApp ? null : window.open('', '_blank');
+    try {
+      const response = await api<{ url: string }>('/admin/vk/oauth/start', { method: 'POST' });
+      if (window.WebApp?.openLink) {
+        window.WebApp.openLink(response.url);
+      } else if (popup) {
+        popup.location.href = response.url;
+      } else {
+        window.location.href = response.url;
+      }
+      toast(t('vk.oauthOpening'));
+    } catch (cause) {
+      popup?.close();
       setError(localizeError(cause));
     } finally {
       setBusyId(null);
@@ -705,6 +744,20 @@ export default function AdminPage() {
 
           {tab === 'vk' ? (
             <div>
+              <div className="sync-notice">
+                <p>{t('vk.oauthHint')}</p>
+                <button
+                  type="button"
+                  onClick={() => void startVkOAuth()}
+                  disabled={!vkOauthConfigured || busyId === 'vk-oauth'}
+                >
+                  {t('vk.oauthButton')}
+                </button>
+                {!vkOauthConfigured ? <p className="muted">{t('vk.oauthNotConfigured')}</p> : null}
+                {vkOauthRedirectUri ? (
+                  <p className="muted">{t('vk.oauthRedirectUri', { uri: vkOauthRedirectUri })}</p>
+                ) : null}
+              </div>
               <p>{t('vk.description')}</p>
               <form className="sync-form" onSubmit={addVkGroup}>
                 <label>

@@ -154,6 +154,13 @@ export const ru: Record<string, string> = {
   'vk.hasSecret': 'Секрет задан',
   'vk.noSecret': 'Секрет не задан',
   'vk.saved': 'Сообщество сохранено',
+  'vk.oauthButton': 'Войти через VK ID',
+  'vk.oauthHint':
+    'Подключите сообщество VK для автоматической публикации новых объявлений из MAX. Войдите через VK ID и выберите сообщество, где вы администратор или редактор.',
+  'vk.oauthNotConfigured':
+    'VK ID не настроен на сервере: задайте VK_CLIENT_ID, VK_CLIENT_SECRET и VK_REDIRECT_URI.',
+  'vk.oauthRedirectUri': 'Redirect URI для VK ID: {uri}',
+  'vk.oauthOpening': 'Открываем VK ID…',
   'vk.checked': 'Сообщество проверено: {name}',
 
   'categories.title': 'Категории',
@@ -243,6 +250,8 @@ export const ru: Record<string, string> = {
   'errors.vk_group.not_found': 'Сообщество не найдено.',
   'errors.vk_group.in_use': 'К сообществу привязаны правила синхронизации.',
   'errors.vk_group.check_failed': 'VK не подтвердил сообщество.',
+  'errors.vk.oauth_not_configured': 'VK ID не настроен на сервере (VK_CLIENT_ID/VK_CLIENT_SECRET).',
+  'errors.vk.oauth_invalid_state': 'Ссылка подключения VK устарела. Повторите вход через VK ID.',
   'errors.moderation_rule.not_found': 'Правило не найдено.',
   'errors.admin_user.not_found': 'Пользователь не найден.',
   'errors.admin_user.last_admin': 'Нельзя удалить последнего администратора.',

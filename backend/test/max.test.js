@@ -114,6 +114,24 @@ test('uploadImage prepares an upload, posts the data field and returns a token',
   assert.ok(form.get('data'));
 });
 
+test('publishMaxMessage exposes Retry-After on 429 errors', async () => {
+  const fetchImpl = async () =>
+    new Response(JSON.stringify({ code: 'rate.limit' }), {
+      status: 429,
+      headers: { 'retry-after': '7' },
+    });
+
+  await assert.rejects(
+    publishMaxMessage(
+      { chatId: '1', text: 'hello' },
+      'token',
+      'https://platform.example/messages',
+      { fetchImpl, limiter: noLimiter, retryDelays: [] }
+    ),
+    (error) => error.status === 429 && error.retryAfter === 7
+  );
+});
+
 test('uploadImage extracts the token from the nested MAX photos response', async () => {
   const fetchImpl = async (url) => {
     if (String(url).includes('/uploads')) return jsonResponse({ url: 'https://upload.example/image' });

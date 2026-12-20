@@ -316,7 +316,15 @@ async function retention(ctx) {
     "DELETE FROM processed_webhook_events WHERE created_at < NOW() - INTERVAL '30 days'"
   );
   const usage = await pool.query("DELETE FROM usage_daily WHERE day < CURRENT_DATE - 180");
-  return { syncLogs: logs.rowCount, webhookEvents: events.rowCount, usageRows: usage.rowCount };
+  const oauthStates = await pool.query(
+    "DELETE FROM vk_oauth_states WHERE expires_at < NOW() - INTERVAL '1 day'"
+  );
+  return {
+    syncLogs: logs.rowCount,
+    webhookEvents: events.rowCount,
+    usageRows: usage.rowCount,
+    oauthStates: oauthStates.rowCount,
+  };
 }
 
 export function createJobHandlers(ctx) {

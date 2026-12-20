@@ -89,6 +89,24 @@ function authHeader(token) {
   return { Authorization: scheme ? `${scheme} ${token}` : token };
 }
 
+function parseRetryAfter(response) {
+  const raw = response?.headers?.get?.('retry-after');
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds);
+  const timestamp = Date.parse(raw);
+  if (!Number.isNaN(timestamp)) {
+    return Math.max(1, Math.ceil((timestamp - Date.now()) / 1000));
+  }
+  return null;
+}
+
+function withRetryAfter(error, response) {
+  const retryAfter = parseRetryAfter(response);
+  if (retryAfter) error.retryAfter = retryAfter;
+  return error;
+}
+
 export function escapeMarkdown(value) {
   return String(value ?? '').replace(/[*_~`[\]]/g, '\\$&');
 }
@@ -204,6 +222,7 @@ export async function publishMaxMessage(
     );
     lastError.status = response.status;
     lastError.maxCode = result?.code || result?.error?.code;
+    withRetryAfter(lastError, response);
     throw lastError;
   }
   throw lastError || new Error('MAX publish failed');
@@ -221,7 +240,7 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
   if (!prepared.ok) {
     const error = new Error(`MAX upload preparation failed: ${prepared.status}`);
     error.status = prepared.status;
-    throw error;
+    throw withRetryAfter(error, prepared);
   }
   const data = await prepared.json();
   if (!data.url) throw new Error('MAX upload preparation returned no URL');
@@ -232,7 +251,7 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
   if (!uploaded.ok) {
     const error = new Error(`MAX image upload failed: ${uploaded.status}`);
     error.status = uploaded.status;
-    throw error;
+    throw withRetryAfter(error, uploaded);
   }
   const result = await uploaded.json();
   const attachmentToken = extractUploadedToken(result);
@@ -277,7 +296,7 @@ export async function editMaxMessage(
   if (!response.ok) {
     const error = new Error(`MAX message edit failed: ${response.status} ${await response.text()}`);
     error.status = response.status;
-    throw error;
+    throw withRetryAfter(error, response);
   }
   return response.json().catch(() => null);
 }
@@ -293,7 +312,7 @@ export async function deleteMaxMessage(messageId, token, messagesUrl, options = 
   if (!response.ok && response.status !== 404) {
     const error = new Error(`MAX message delete failed: ${response.status} ${await response.text()}`);
     error.status = response.status;
-    throw error;
+    throw withRetryAfter(error, response);
   }
   return true;
 }

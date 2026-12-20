@@ -39,6 +39,9 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     SYNC_ENABLED: 'true',
     LISTINGS_PER_MINUTE: '100',
     UPLOADS_PER_HOUR: '100',
+    VK_CLIENT_ID: '123',
+    VK_CLIENT_SECRET: 'secret',
+    VK_REDIRECT_URI: 'https://app.example/api/admin/vk/oauth/callback',
   });
 
   const jobs = [];
@@ -96,7 +99,7 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
   assert.ok(schema, 'run migrations before integration tests');
 
   await pool.query(`TRUNCATE listings, media_assets, listing_media, usage_daily, synced_messages,
-    processed_webhook_events, sync_logs, sync_rules, vk_groups, admin_users RESTART IDENTITY CASCADE`);
+    processed_webhook_events, sync_logs, sync_rules, vk_groups, admin_users, vk_oauth_states RESTART IDENTITY CASCADE`);
 
   const categoryExists = await pool.query("SELECT 1 FROM categories WHERE code = 'electronics'");
   assert.equal(categoryExists.rows.length, 1, 'categories must be seeded by the migration runner');
@@ -468,6 +471,85 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
       },
     });
     assert.equal(rightSecret.statusCode, 200);
+  });
+
+  await t.test('VK ID OAuth connects a community and creates a MAX-to-VK rule', async () => {
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      if (target.includes('oauth.vk.com/access_token')) {
+        return new Response(
+          JSON.stringify({ access_token: 'vk-oauth-token', user_id: 777, expires_in: 0 }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/groups.get')) {
+        return new Response(
+          JSON.stringify({
+            response: {
+              count: 1,
+              items: [
+                {
+                  id: 555111,
+                  name: 'VK OAuth Community',
+                  photo_200: 'https://vk.example/p.jpg',
+                  members_count: 42,
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected fetch ${target}`);
+    };
+    try {
+      const start = await app.inject({
+        method: 'POST',
+        url: '/api/admin/vk/oauth/start',
+        headers: { authorization: 'Bearer admin-token' },
+      });
+      assert.equal(start.statusCode, 200);
+      const authUrl = new URL(start.json().url);
+      assert.equal(authUrl.searchParams.get('client_id'), '123');
+      const state = authUrl.searchParams.get('state');
+      assert.ok(state);
+
+      const callback = await app.inject({
+        method: 'GET',
+        url: `/api/admin/vk/oauth/callback?code=oauth-code&state=${state}`,
+      });
+      assert.equal(callback.statusCode, 200);
+      assert.match(callback.body, /VK OAuth Community/);
+
+      const select = await app.inject({
+        method: 'POST',
+        url: '/api/admin/vk/oauth/select',
+        payload: { state, vkGroupId: 555111 },
+      });
+      assert.equal(select.statusCode, 200);
+      const body = select.json();
+      assert.equal(body.ruleCreated, true);
+      assert.equal(body.needsMaxChat, false);
+      assert.equal(body.syncEnabled, true);
+
+      const group = await pool.query('SELECT * FROM vk_groups WHERE vk_group_id = 555111');
+      assert.equal(group.rows.length, 1);
+      assert.ok(group.rows[0].token_encrypted);
+      const rule = await pool.query(
+        "SELECT * FROM sync_rules WHERE max_chat_id = '777' AND vk_group_id = 555111"
+      );
+      assert.equal(rule.rows.length, 1);
+      assert.equal(rule.rows[0].direction, 'max_to_vk');
+
+      const reuse = await app.inject({
+        method: 'POST',
+        url: '/api/admin/vk/oauth/select',
+        payload: { state, vkGroupId: 555111 },
+      });
+      assert.equal(reuse.statusCode, 400);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   await t.test('admin routes require a role or the break-glass token', async () => {
