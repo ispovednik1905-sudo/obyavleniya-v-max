@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy to kilocloud.online
+    name: Deploy to server
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -60,7 +60,7 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "set -e; cd /opt/obyavleniya-max; git fetch origin main; git merge-base --is-ancestor '$IMAGE_TAG' origin/main; git checkout -f '$IMAGE_TAG'; IMAGE_TAG='$IMAGE_TAG' docker compose build; IMAGE_TAG='$IMAGE_TAG' docker compose stop api worker || true; IMAGE_TAG='$IMAGE_TAG' docker compose --profile tools run --rm migrate; IMAGE_TAG='$IMAGE_TAG' docker compose up -d --build; for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1:3001/api/ready; then exit 0; fi; sleep 2; done; echo 'readiness check failed' >&2; exit 1"
+            "set -e; cd /opt/obyavleniya-max; git fetch origin main; git merge-base --is-ancestor '$IMAGE_TAG' origin/main; git checkout -f '$IMAGE_TAG'; sed -i \"s/^IMAGE_TAG=.*/IMAGE_TAG=$IMAGE_TAG/\" .env; IMAGE_TAG='$IMAGE_TAG' docker compose build; IMAGE_TAG='$IMAGE_TAG' docker compose stop api worker || true; IMAGE_TAG='$IMAGE_TAG' docker compose --profile tools run --rm migrate; IMAGE_TAG='$IMAGE_TAG' docker compose up -d --build; for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1:3001/api/ready; then exit 0; fi; sleep 2; done; echo 'readiness check failed' >&2; exit 1"
 
       - name: Upload static files
         env:
@@ -72,9 +72,12 @@ jobs:
             frontend-dist/ "$DEPLOY_USER@$DEPLOY_HOST:/var/www/obyavleniya-max/"
 
       - name: Smoke test public readiness
+        if: vars.APP_URL != ''
+        env:
+          APP_URL: ${{ vars.APP_URL }}
         run: |
           for attempt in $(seq 1 30); do
-            if curl -fsS https://kilocloud.online/api/ready; then
+            if curl -fsS "${APP_URL}/api/ready"; then
               exit 0
             fi
             sleep 2

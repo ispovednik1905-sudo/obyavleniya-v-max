@@ -89,7 +89,7 @@ npm run db:migrate:dry
 
 ## Деплой
 
-Production: `https://kilocloud.online` (VPS, Docker Compose, nginx, Let's Encrypt). Пошаговый runbook, переменные и откат — в [DEPLOY.md](DEPLOY.md), безопасность и ротация — в [SECURITY.md](SECURITY.md).
+Production-домен подключается отдельно (шаблоны `infra/nginx/app*.template`, GitHub variable `APP_URL`); `kilocloud.online` отключён от приложения 20.12.2026. Пошаговый runbook, переменные и откат — в [DEPLOY.md](DEPLOY.md), безопасность и ротация — в [SECURITY.md](SECURITY.md).
 
 Исходящие вызовы `platform-api2.max.ru` требуют Russian Trusted Root CA: сертификат ставится в образы и на хост, Node использует `NODE_EXTRA_CA_CERTS`. Не отключайте проверку TLS (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`).
 
