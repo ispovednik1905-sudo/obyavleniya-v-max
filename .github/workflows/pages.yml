@@ -41,7 +41,7 @@ jobs:
         run: npm run build -w frontend
         env:
           VITE_DEMO_MODE: "true"
-          GITHUB_ACTIONS: "true"
+          VITE_BASE_PATH: /obyavleniya-v-max/
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
