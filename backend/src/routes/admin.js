@@ -78,6 +78,7 @@ function vkGroupResponse(row) {
     enabled: row.enabled,
     hasToken: Boolean(row.token_encrypted),
     hasSecret: Boolean(row.callback_secret_encrypted),
+    rulesCount: Number(row.rules_count || 0),
     confirmationCode: row.confirmation_code || '',
     keyVersion: row.key_version,
     createdAt: row.created_at,
@@ -354,7 +355,12 @@ export function registerAdminRoutes(app, ctx) {
 
   app.get('/api/admin/vk-groups', async (request) => {
     await admin(request);
-    const result = await pool.query('SELECT * FROM vk_groups ORDER BY vk_group_id');
+    const result = await pool.query(
+      `SELECT g.*,
+              (SELECT COUNT(*)::int FROM sync_rules r WHERE r.vk_group_id = g.vk_group_id) AS rules_count
+       FROM vk_groups g
+       ORDER BY g.vk_group_id`
+    );
     return {
       groups: result.rows.map(vkGroupResponse),
       oauthConfigured: Boolean(isVkOAuthConfigured(config) && secrets),
@@ -493,6 +499,29 @@ export function registerAdminRoutes(app, ctx) {
         .code(400)
         .send({ code: 'vk_group.check_failed', message: `VK check failed: ${error.message}` });
     }
+  });
+
+  app.post('/api/admin/vk-groups/:id/disconnect', async (request, reply) => {
+    const authInfo = await admin(request);
+    const found = await pool.query('SELECT * FROM vk_groups WHERE id = $1', [request.params.id]);
+    const group = found.rows[0];
+    if (!group) {
+      return reply.code(404).send({ code: 'vk_group.not_found', message: 'Community not found' });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM sync_rules WHERE vk_group_id = $1', [group.vk_group_id]);
+      await client.query('DELETE FROM vk_groups WHERE id = $1', [group.id]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+    await logAction(authInfo, request, 'vk_group.disconnected', 'vk_group', group.vk_group_id);
+    return reply.code(204).send();
   });
 
   app.get('/api/admin/max-chats', async (request) => {

@@ -111,7 +111,7 @@ export const ru: Record<string, string> = {
   'admin.noRights': 'У вашего аккаунта нет прав администратора или модератора.',
   'admin.loginError': 'Не удалось войти в админку',
   'admin.tabs.sync': 'Синхронизация',
-  'admin.tabs.vk': 'Сообщества VK',
+  'admin.tabs.vk': 'Кросспостинг MAX → VK',
   'admin.tabs.categories': 'Категории',
   'admin.tabs.moderation': 'Модерация',
   'admin.tabs.rules': 'Правила',
@@ -142,7 +142,8 @@ export const ru: Record<string, string> = {
   'sync.status.skipped': 'Пропущено',
 
   'vk.title': 'Сообщества VK',
-  'vk.description': 'Новое сообщество добавляется без деплоя. Токен и секрет хранятся в зашифрованном виде.',
+  'vk.description':
+    'Резервный способ: укажите ID сообщества и пользовательский токен администратора с правами «Управление сообществом», «Стена», «Фотографии». Токен и секрет хранятся в зашифрованном виде.',
   'vk.groupId': 'ID сообщества без минуса',
   'vk.name': 'Название',
   'vk.token': 'Токен доступа',
@@ -159,14 +160,23 @@ export const ru: Record<string, string> = {
   'vk.hasSecret': 'Секрет задан',
   'vk.noSecret': 'Секрет не задан',
   'vk.saved': 'Сообщество сохранено',
+  'vk.oauthTitle': 'Подключение VK ID',
   'vk.oauthButton': 'Войти через VK ID',
   'vk.oauthHint':
-    'Подключите сообщество VK для автоматической публикации новых объявлений из MAX. Войдите через VK ID и выберите сообщество, где вы администратор или редактор.',
+    'Подключите сообщество VK для автоматической публикации новых объявлений из выбранного канала MAX. Войдите через VK ID, разрешите доступ к стене, фотографиям и вашим сообществам и выберите сообщество, где вы администратор или редактор. Ключи доступа хранятся на сервере в зашифрованном виде. Переносятся только новые объявления: текст и до 10 фото.',
   'vk.oauthNotConfigured':
     'VK ID не настроен на сервере: задайте VK_CLIENT_ID, VK_CLIENT_SECRET и VK_REDIRECT_URI.',
   'vk.oauthRedirectUri': 'Redirect URI для VK ID: {uri}',
   'vk.oauthOpening': 'Открываем VK ID…',
   'vk.checked': 'Сообщество проверено: {name}',
+  'vk.needMaxChat': 'Сначала выберите канал публикации MAX в блоке выше.',
+  'vk.connected': 'Подключённые сообщества',
+  'vk.disconnect': 'Отключить',
+  'vk.disconnected': 'Сообщество отключено',
+  'vk.disconnectConfirm': 'Отключить сообщество {name} и удалить его правило MAX → VK?',
+  'vk.manualTitle': 'Ручное подключение по токену (резерв)',
+  'vk.ruleActive': 'Правило MAX → VK: активно',
+  'vk.ruleMissing': 'Правило MAX → VK: не создано',
 
   'maxChats.title': 'Канал публикации MAX',
   'maxChats.description':
