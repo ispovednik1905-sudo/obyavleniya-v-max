@@ -5,6 +5,7 @@ import type {
   AdminCategory,
   AdminMe,
   ListingDetail,
+  MaxChat,
   ModerationRule,
   SyncLog,
   SyncRule,
@@ -119,6 +120,11 @@ export default function AdminPage() {
   const [vkGroups, setVkGroups] = useState<VkGroup[]>([]);
   const [vkOauthConfigured, setVkOauthConfigured] = useState(false);
   const [vkOauthRedirectUri, setVkOauthRedirectUri] = useState('');
+  const [maxChats, setMaxChats] = useState<MaxChat[]>([]);
+  const [publishChatId, setPublishChatId] = useState('');
+  const [publishChatIdSource, setPublishChatIdSource] = useState<'override' | 'env' | 'none'>('none');
+  const [maxWebhookConfigured, setMaxWebhookConfigured] = useState(false);
+  const [maxWebhookUrl, setMaxWebhookUrl] = useState('');
   const [vkForm, setVkForm] = useState({
     vkGroupId: '',
     name: '',
@@ -199,15 +205,29 @@ export default function AdminPage() {
         setSyncEnabled(rulesResponse.syncEnabled);
         setLogs(logsResponse.logs);
       } else if (tab === 'vk') {
-        const response = await api<{
-          groups: VkGroup[];
-          oauthConfigured: boolean;
-          oauthRedirectUri: string;
-        }>('/admin/vk-groups');
+        const [response, maxChatsResponse] = await Promise.all([
+          api<{
+            groups: VkGroup[];
+            oauthConfigured: boolean;
+            oauthRedirectUri: string;
+          }>('/admin/vk-groups'),
+          api<{
+            chats: MaxChat[];
+            publishChatId: string;
+            publishChatIdSource: 'override' | 'env' | 'none';
+            webhookConfigured: boolean;
+            webhookUrl: string;
+          }>('/admin/max-chats'),
+        ]);
         if (!cancelled) {
           setVkGroups(response.groups);
           setVkOauthConfigured(Boolean(response.oauthConfigured));
           setVkOauthRedirectUri(response.oauthRedirectUri || '');
+          setMaxChats(maxChatsResponse.chats || []);
+          setPublishChatId(maxChatsResponse.publishChatId || '');
+          setPublishChatIdSource(maxChatsResponse.publishChatIdSource || 'none');
+          setMaxWebhookConfigured(Boolean(maxChatsResponse.webhookConfigured));
+          setMaxWebhookUrl(maxChatsResponse.webhookUrl || '');
         }
       } else if (tab === 'categories') {
         const response = await api<{ categories: AdminCategory[] }>('/admin/categories');
@@ -310,6 +330,57 @@ export default function AdminPage() {
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [authed, tab]);
+
+  async function choosePublishChat(chat: MaxChat) {
+    setBusyId(`max-chat-${chat.chatId}`);
+    setError(null);
+    try {
+      const response = await api<{ publishChatId: string }>('/admin/publish-chat', {
+        method: 'PUT',
+        body: JSON.stringify({ chatId: chat.chatId }),
+      });
+      setPublishChatId(response.publishChatId);
+      setPublishChatIdSource('override');
+      toast(t('maxChats.saved'));
+      refresh();
+    } catch (cause) {
+      setError(localizeError(cause));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function resetPublishChat() {
+    setBusyId('max-chat-reset');
+    setError(null);
+    try {
+      const response = await api<{ publishChatId: string }>('/admin/publish-chat', {
+        method: 'DELETE',
+      });
+      setPublishChatId(response.publishChatId || '');
+      setPublishChatIdSource(response.publishChatId ? 'env' : 'none');
+      toast(t('maxChats.resetDone'));
+      refresh();
+    } catch (cause) {
+      setError(localizeError(cause));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function subscribeMaxEvents() {
+    setBusyId('max-webhook');
+    setError(null);
+    try {
+      await api('/admin/max-webhook/subscribe', { method: 'POST' });
+      toast(t('maxChats.subscribed'));
+      refresh();
+    } catch (cause) {
+      setError(localizeError(cause));
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function startVkOAuth() {
     setBusyId('vk-oauth');
@@ -536,6 +607,7 @@ export default function AdminPage() {
   if (loading) return <section><p className="muted">{t('common.loading')}</p></section>;
 
   const topCategories = categories.filter((category) => !category.parentCode);
+  const maxChatChannels = maxChats.filter((chat) => chat.type !== 'dialog');
   const visibleTabs: Tab[] =
     authedRole === 'moderator'
       ? ['moderation']
@@ -744,6 +816,72 @@ export default function AdminPage() {
 
           {tab === 'vk' ? (
             <div>
+              <div className="sync-notice">
+                <h2>{t('maxChats.title')}</h2>
+                <p>{t('maxChats.description')}</p>
+                <p>
+                  {publishChatId
+                    ? t('maxChats.current', { id: publishChatId })
+                    : t('maxChats.notSet')}{' '}
+                  · {t(`maxChats.source.${publishChatIdSource}`)}
+                </p>
+                <div className="sync-actions">
+                  <button
+                    type="button"
+                    disabled={!maxWebhookConfigured || busyId === 'max-webhook'}
+                    onClick={() => void subscribeMaxEvents()}
+                  >
+                    {t('maxChats.subscribe')}
+                  </button>
+                  {publishChatIdSource === 'override' ? (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={busyId === 'max-chat-reset'}
+                      onClick={() => void resetPublishChat()}
+                    >
+                      {t('maxChats.reset')}
+                    </button>
+                  ) : null}
+                </div>
+                {!maxWebhookConfigured ? (
+                  <p className="muted">{t('maxChats.notConfigured')}</p>
+                ) : null}
+                {maxWebhookUrl ? (
+                  <p className="muted">{t('maxChats.webhookUrl', { url: maxWebhookUrl })}</p>
+                ) : null}
+              </div>
+              {maxChatChannels.length === 0 ? (
+                <p className="muted">{t('maxChats.empty')}</p>
+              ) : (
+                <div className="sync-list">
+                  {maxChatChannels.map((chat) => (
+                    <article className="sync-rule" key={chat.chatId}>
+                      <div>
+                        <strong>{chat.title || chat.chatId}</strong>
+                        <p>
+                          {t(`maxChats.type.${chat.type}`)} · {chat.chatId}
+                        </p>
+                        {publishChatId === chat.chatId ? (
+                          <span className="sync-enabled">{t('maxChats.chosen')}</span>
+                        ) : null}
+                      </div>
+                      <div className="sync-actions">
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={
+                            busyId === `max-chat-${chat.chatId}` || publishChatId === chat.chatId
+                          }
+                          onClick={() => void choosePublishChat(chat)}
+                        >
+                          {t('maxChats.choose')}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
               <div className="sync-notice">
                 <p>{t('vk.oauthHint')}</p>
                 <button

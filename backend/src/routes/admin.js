@@ -1,13 +1,21 @@
-import { appErrors } from '../errors.js';
+import { appErrors, fail } from '../errors.js';
 import { invalidateCategoriesCache } from './public.js';
 import { checkVkGroup } from '../sync-platforms.js';
 import { isVkOAuthConfigured, resolveVkRedirectUri } from '../vk-oauth.js';
+import { MAX_WEBHOOK_UPDATE_TYPES, listMaxSubscriptions, subscribeMaxWebhook } from '../max.js';
+import {
+  clearPublishChatIdOverride,
+  getEffectivePublishChatId,
+  getPublishChatIdOverride,
+  setPublishChatIdOverride,
+} from '../settings.js';
 import {
   adminUserBodySchema,
   categoryBodySchema,
   categoryPatchSchema,
   moderationRuleBodySchema,
   moderationRulePatchSchema,
+  publishChatBodySchema,
   syncRuleBodySchema,
   syncRulePatchSchema,
   vkGroupBodySchema,
@@ -15,6 +23,26 @@ import {
 } from '../schemas.js';
 
 const HASHTAG_PATTERN = /^#[\p{L}\p{N}_]{1,64}$/u;
+
+function maxChatResponse(row) {
+  return {
+    chatId: row.chat_id,
+    type: row.chat_type,
+    title: row.title || '',
+    lastUpdateType: row.last_update_type || null,
+    firstSeenAt: row.first_seen_at,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+function maxWebhookUrl(config) {
+  if (!config.miniAppUrl) return '';
+  try {
+    return new URL('/api/max/webhook', config.miniAppUrl).toString();
+  } catch {
+    return '';
+  }
+}
 
 function ruleResponse(row) {
   return {
@@ -465,6 +493,87 @@ export function registerAdminRoutes(app, ctx) {
         .code(400)
         .send({ code: 'vk_group.check_failed', message: `VK check failed: ${error.message}` });
     }
+  });
+
+  app.get('/api/admin/max-chats', async (request) => {
+    await admin(request);
+    const result = await pool.query('SELECT * FROM max_chats ORDER BY last_seen_at DESC LIMIT 100');
+    const override = await getPublishChatIdOverride(pool);
+    const publishChatId = await getEffectivePublishChatId(pool, config);
+    return {
+      chats: result.rows.map(maxChatResponse),
+      publishChatId,
+      publishChatIdSource: override ? 'override' : config.publishChatId ? 'env' : 'none',
+      webhookConfigured: Boolean(config.maxWebhookSecret),
+      webhookUrl: maxWebhookUrl(config),
+    };
+  });
+
+  app.put(
+    '/api/admin/publish-chat',
+    { schema: { body: publishChatBodySchema } },
+    async (request) => {
+      const authInfo = await admin(request);
+      const chatId = String(request.body.chatId);
+      const known = await pool.query('SELECT chat_id FROM max_chats WHERE chat_id = $1', [chatId]);
+      if (!known.rows.length) {
+        throw appErrors.validationField('chatId', 'MAX chat has not been observed yet');
+      }
+      await setPublishChatIdOverride(pool, chatId);
+      await logAction(authInfo, request, 'max.publish_chat_set', 'max_chat', chatId);
+      return { publishChatId: chatId };
+    }
+  );
+
+  app.delete('/api/admin/publish-chat', async (request) => {
+    const authInfo = await admin(request);
+    await clearPublishChatIdOverride(pool);
+    await logAction(authInfo, request, 'max.publish_chat_reset', 'max_chat', null);
+    return { publishChatId: config.publishChatId || '' };
+  });
+
+  app.get('/api/admin/max-webhook', async (request) => {
+    await admin(request);
+    const webhookUrl = maxWebhookUrl(config);
+    let subscriptions = [];
+    let error = null;
+    if (config.botToken) {
+      try {
+        subscriptions = await listMaxSubscriptions(config.botToken, config.messagesUrl);
+      } catch (cause) {
+        error = String(cause?.message || cause);
+      }
+    }
+    return {
+      configured: Boolean(config.maxWebhookSecret),
+      webhookUrl,
+      subscribed: Boolean(webhookUrl) && subscriptions.some((item) => item.url === webhookUrl),
+      subscriptions,
+      error,
+    };
+  });
+
+  app.post('/api/admin/max-webhook/subscribe', async (request, reply) => {
+    const authInfo = await admin(request);
+    if (!config.botToken) throw appErrors.serviceUnavailable('MAX_BOT_TOKEN is not configured');
+    if (!config.maxWebhookSecret) {
+      throw fail('max_webhook.not_configured', 503, 'MAX_WEBHOOK_SECRET is not configured');
+    }
+    const url = maxWebhookUrl(config);
+    if (!url) throw fail('max_webhook.no_url', 503, 'MINI_APP_URL is required');
+    try {
+      await subscribeMaxWebhook(config.botToken, config.messagesUrl, {
+        url,
+        secret: config.maxWebhookSecret,
+        updateTypes: MAX_WEBHOOK_UPDATE_TYPES,
+      });
+    } catch (cause) {
+      return reply
+        .code(502)
+        .send({ code: 'max_webhook.subscribe_failed', message: String(cause?.message || cause) });
+    }
+    await logAction(authInfo, request, 'max_webhook.subscribed', 'max_chat', null, { url });
+    return { ok: true, url };
   });
 
   app.get('/api/admin/moderation-rules', async (request) => {

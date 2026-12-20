@@ -93,6 +93,7 @@ NODE_ENV=production
 POSTGRES_PASSWORD=<strong-password>
 MAX_BOT_TOKEN=<token из business.max.ru>
 MAX_BOT_USERNAME=<username бота>
+MAX_WEBHOOK_SECRET=<openssl rand -hex 24>
 PUBLISH_CHAT_ID=<chat_id канала>
 MINI_APP_URL=https://app.example/
 MAX_ALERT_CHAT_ID=
@@ -116,6 +117,15 @@ IMAGE_TAG=dev
 админку → «Сообщества VK» → «Войти через VK ID» и выберите сообщество.
 Для активации публикации MAX → VK задайте `PUBLISH_CHAT_ID`, `SYNC_ENABLED=true`
 и перезапустите сервисы.
+
+Канал публикации MAX можно выбрать без правки `.env`: задайте `MAX_WEBHOOK_SECRET`,
+перезапустите `api`/`worker`, в админке → «Сообщества VK» → «Подключить события MAX»
+(бот подписывается на `https://<APP_DOMAIN>/api/max/webhook` дополнительной подпиской,
+существующие подписки MAX не затрагиваются), добавьте бота в нужную группу или канал
+как администратора и нажмите «Выбрать» у появившегося чата. Значение сохраняется в
+`app_settings` и имеет приоритет над `PUBLISH_CHAT_ID` до нажатия «Сбросить».
+После выбора канала для `NODE_ENV=production` всё равно заполните `PUBLISH_CHAT_ID`
+в `.env` (он проверяется при старте) и перезапустите сервисы.
 
 `NODE_ENV=production` требует заполненных `MAX_BOT_TOKEN`, `MAX_BOT_USERNAME`, `PUBLISH_CHAT_ID`, `MINI_APP_URL`, `ADMIN_TOKEN`, `CORS_ORIGINS`; без них `api` завершится с ошибкой конфигурации. Для промежуточного инфраструктурного smoke до получения токенов допускается `NODE_ENV=staging` (dev-auth выключен, публикация недоступна).
 

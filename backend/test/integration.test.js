@@ -42,6 +42,8 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     VK_CLIENT_ID: '123',
     VK_CLIENT_SECRET: 'secret',
     VK_REDIRECT_URI: 'https://app.example/api/admin/vk/oauth/callback',
+    MINI_APP_URL: 'https://app.example/',
+    MAX_WEBHOOK_SECRET: 'test-max-webhook-secret',
   });
 
   const jobs = [];
@@ -99,7 +101,8 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
   assert.ok(schema, 'run migrations before integration tests');
 
   await pool.query(`TRUNCATE listings, media_assets, listing_media, usage_daily, synced_messages,
-    processed_webhook_events, sync_logs, sync_rules, vk_groups, admin_users, vk_oauth_states RESTART IDENTITY CASCADE`);
+    processed_webhook_events, sync_logs, sync_rules, vk_groups, admin_users, vk_oauth_states,
+    max_chats, app_settings RESTART IDENTITY CASCADE`);
 
   const categoryExists = await pool.query("SELECT 1 FROM categories WHERE code = 'electronics'");
   assert.equal(categoryExists.rows.length, 1, 'categories must be seeded by the migration runner');
@@ -547,6 +550,136 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
         payload: { state, vkGroupId: 555111 },
       });
       assert.equal(reuse.statusCode, 400);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  await t.test('MAX webhook and initData expose chats for publish channel selection', async () => {
+    const wrongSecret = await app.inject({
+      method: 'POST',
+      url: '/api/max/webhook',
+      headers: { 'x-max-bot-api-secret': 'wrong-secret' },
+      payload: { update_type: 'bot_added', chat_id: '-75951656555061', is_channel: true },
+    });
+    assert.equal(wrongSecret.statusCode, 403);
+
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      if (target.includes('/chats/')) {
+        return new Response(
+          JSON.stringify({
+            chat_id: -75951656555061,
+            type: 'channel',
+            status: 'active',
+            title: 'ОБЪЯВЛЕНИЯ',
+          }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/subscriptions')) {
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch ${target}`);
+    };
+    try {
+      const added = await app.inject({
+        method: 'POST',
+        url: '/api/max/webhook',
+        headers: { 'x-max-bot-api-secret': 'test-max-webhook-secret' },
+        payload: {
+          update_type: 'bot_added',
+          chat_id: -75951656555061,
+          is_channel: true,
+          user: { user_id: 34821685, first_name: 'Александр' },
+        },
+      });
+      assert.equal(added.statusCode, 200);
+      const stored = await pool.query("SELECT * FROM max_chats WHERE chat_id = '-75951656555061'");
+      assert.equal(stored.rows.length, 1);
+      assert.equal(stored.rows[0].chat_type, 'channel');
+      assert.equal(stored.rows[0].title, 'ОБЪЯВЛЕНИЯ');
+
+      const initDataWithChat = signInitData({
+        user: { id: 77, username: 'moderator', first_name: 'Mod', photo_url: '' },
+        botToken: TEST_BOT_TOKEN,
+        extra: { chat: JSON.stringify({ id: -100777, type: 'CHAT' }) },
+      });
+      const me = await app.inject({
+        method: 'GET',
+        url: '/api/admin/me',
+        headers: { 'x-max-init-data': initDataWithChat },
+      });
+      assert.equal(me.statusCode, 200);
+      const initChat = await pool.query("SELECT * FROM max_chats WHERE chat_id = '-100777'");
+      assert.equal(initChat.rows[0].chat_type, 'chat');
+
+      const list = await app.inject({
+        method: 'GET',
+        url: '/api/admin/max-chats',
+        headers: { authorization: 'Bearer admin-token' },
+      });
+      assert.equal(list.statusCode, 200);
+      const listBody = list.json();
+      assert.ok(listBody.chats.some((chat) => chat.chatId === '-75951656555061'));
+      assert.equal(listBody.publishChatId, '777');
+      assert.equal(listBody.publishChatIdSource, 'env');
+      assert.equal(listBody.webhookConfigured, true);
+      assert.equal(listBody.webhookUrl, 'https://app.example/api/max/webhook');
+
+      const choose = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/publish-chat',
+        headers: { authorization: 'Bearer admin-token' },
+        payload: { chatId: '-75951656555061' },
+      });
+      assert.equal(choose.statusCode, 200);
+      assert.equal(choose.json().publishChatId, '-75951656555061');
+
+      const user55 = signInitData({
+        user: { id: 55, username: 'override-tester', first_name: 'Test', photo_url: '' },
+        botToken: TEST_BOT_TOKEN,
+      });
+      globalThis.fetch = async (url) => {
+        assert.match(String(url), /chat_id=-75951656555061/);
+        return new Response(JSON.stringify({ message: { mid: 'mid-override' } }), { status: 200 });
+      };
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/listings',
+        headers: { 'x-max-init-data': user55 },
+        payload: createPayload(),
+      });
+      assert.equal(created.statusCode, 202);
+      const published = await publishListingJob({
+        listingId: created.json().id,
+        ctx: { pool, config, queue },
+        job: { attemptsMade: 0, opts: { attempts: 5 } },
+      });
+      assert.equal(published.mid, 'mid-override');
+
+      globalThis.fetch = async (url) => {
+        const target = String(url);
+        if (target.includes('/subscriptions')) {
+          return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch ${target}`);
+      };
+      const subscribe = await app.inject({
+        method: 'POST',
+        url: '/api/admin/max-webhook/subscribe',
+        headers: { authorization: 'Bearer admin-token' },
+      });
+      assert.equal(subscribe.statusCode, 200);
+      assert.equal(subscribe.json().url, 'https://app.example/api/max/webhook');
+
+      const reset = await app.inject({
+        method: 'DELETE',
+        url: '/api/admin/publish-chat',
+        headers: { authorization: 'Bearer admin-token' },
+      });
+      assert.equal(reset.statusCode, 200);
+      assert.equal(reset.json().publishChatId, '777');
     } finally {
       globalThis.fetch = originalFetch;
     }

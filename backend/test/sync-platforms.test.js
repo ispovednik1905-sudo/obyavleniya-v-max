@@ -88,7 +88,11 @@ test('MAX-to-VK retry reuses an existing synced post instead of publishing twice
       return { rows: [{ target_message_id: 'vk-post-99' }] };
     },
   };
-  const result = await syncListingToVk(18, { vk_group_id: 123 }, { pool, config: { publishChatId: '1' } });
+  const result = await syncListingToVk(
+    18,
+    { vk_group_id: 123, max_chat_id: '1' },
+    { pool, config: { publishChatId: '1' } }
+  );
   assert.equal(result.duplicate, true);
   assert.equal(result.targetId, 'vk-post-99');
 });

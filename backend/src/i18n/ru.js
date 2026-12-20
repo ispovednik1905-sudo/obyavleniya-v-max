@@ -41,7 +41,8 @@ export const backendMessages = {
     connect: 'Подключить',
     success: 'Сообщество подключено',
     ruleCreated: 'Правило MAX → VK создано.',
-    needsMaxChat: 'Сообщество сохранено. Правило MAX → VK появится после настройки PUBLISH_CHAT_ID.',
+    needsMaxChat:
+      'Сообщество сохранено. Правило MAX → VK появится после выбора канала публикации MAX в админке.',
     syncDisabled: 'Включите SYNC_ENABLED=true на сервере, чтобы публикация заработала.',
     back: 'Вернуться в приложение',
     selectFailed: 'Не удалось подключить сообщество',

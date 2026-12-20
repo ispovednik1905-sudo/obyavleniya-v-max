@@ -5,6 +5,7 @@ import {
 } from './max.js';
 import { uploadListingImages } from './listing-media.js';
 import { enqueueMaxToVk } from './queue.js';
+import { getEffectivePublishChatId } from './settings.js';
 
 export async function loadListingForPublish(pool, listingId) {
   const result = await pool.query(
@@ -22,7 +23,8 @@ export async function loadListingForPublish(pool, listingId) {
 
 export async function publishListingJob({ listingId, ctx, job }) {
   const { pool, config, queue } = ctx;
-  if (!config.botToken || !config.publishChatId) {
+  const publishChatId = await getEffectivePublishChatId(pool, config);
+  if (!config.botToken || !publishChatId) {
     throw new Error('MAX_BOT_TOKEN and PUBLISH_CHAT_ID are required for publication');
   }
 
@@ -49,7 +51,7 @@ export async function publishListingJob({ listingId, ctx, job }) {
       sellerId: listing.user_id,
     });
     const published = await publishMaxMessage(
-      { chatId: config.publishChatId, text, attachments },
+      { chatId: publishChatId, text, attachments },
       config.botToken,
       config.messagesUrl
     );
@@ -66,7 +68,7 @@ export async function publishListingJob({ listingId, ctx, job }) {
       const rules = await pool.query(
         `SELECT id FROM sync_rules
          WHERE max_chat_id = $1 AND enabled = TRUE AND direction IN ('max_to_vk', 'both')`,
-        [String(config.publishChatId)]
+        [String(publishChatId)]
       );
       for (const rule of rules.rows) {
         await enqueueMaxToVk(queue, { listingId: listing.id, ruleId: rule.id });

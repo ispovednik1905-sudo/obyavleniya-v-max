@@ -106,6 +106,15 @@ export type VkGroup = {
   keyVersion: number;
 };
 
+export type MaxChat = {
+  chatId: string;
+  type: 'chat' | 'channel' | 'dialog';
+  title: string;
+  lastUpdateType: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+};
+
 export type AdminCategory = {
   code: string;
   label: string;

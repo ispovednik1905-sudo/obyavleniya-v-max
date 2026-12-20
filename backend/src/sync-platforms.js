@@ -73,7 +73,11 @@ export async function syncListingToVk(listingId, rule, ctx) {
     `SELECT target_message_id FROM synced_messages
      WHERE source_platform = 'max' AND source_message_id = $1
        AND source_chat_id = $2 AND target_platform = 'vk' AND target_chat_id = $3`,
-    [String(listing.max_message_id), String(config.publishChatId), String(rule.vk_group_id)]
+    [
+      String(listing.max_message_id),
+      String(rule.max_chat_id ?? config.publishChatId),
+      String(rule.vk_group_id),
+    ]
   );
   if (priorSync.rows.length) {
     return {
@@ -145,7 +149,12 @@ export async function syncListingToVk(listingId, rule, ctx) {
       (source_platform, source_message_id, source_chat_id, target_platform, target_message_id, target_chat_id)
      VALUES ('max', $1, $2, 'vk', $3, $4)
      ON CONFLICT (source_platform, source_message_id, source_chat_id, target_platform, target_chat_id) DO NOTHING`,
-    [String(listing.max_message_id), String(config.publishChatId), postId, String(rule.vk_group_id)]
+    [
+      String(listing.max_message_id),
+      String(rule.max_chat_id ?? config.publishChatId),
+      postId,
+      String(rule.vk_group_id),
+    ]
   );
   return { sourceId: String(listing.max_message_id), targetId: postId };
 }

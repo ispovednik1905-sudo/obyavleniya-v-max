@@ -94,6 +94,7 @@ export function loadConfig(env = process.env) {
     redisUrl,
     botToken: optional(env, 'MAX_BOT_TOKEN'),
     botUsername: optional(env, 'MAX_BOT_USERNAME'),
+    maxWebhookSecret: optional(env, 'MAX_WEBHOOK_SECRET'),
     publishChatId: optional(env, 'PUBLISH_CHAT_ID'),
     miniAppUrl: optional(env, 'MINI_APP_URL'),
     uploadUrl: optional(env, 'MAX_UPLOAD_URL', 'https://platform-api2.max.ru/uploads?type=image'),

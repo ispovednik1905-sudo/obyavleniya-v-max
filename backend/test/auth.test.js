@@ -18,6 +18,26 @@ test('accepts a correctly signed payload with a fresh auth_date', () => {
   });
 });
 
+test('exposes the signed chat object from initData', () => {
+  const initData = signInitData({
+    authDate: nowSeconds - 30,
+    extra: { chat: JSON.stringify({ id: -75951656555061, type: 'CHANNEL' }) },
+  });
+  const result = verifyInitDataDetailed(initData, TEST_BOT_TOKEN, { nowSeconds });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.chat, { id: '-75951656555061', type: 'channel' });
+});
+
+test('ignores malformed chat data in initData', () => {
+  const initData = signInitData({
+    authDate: nowSeconds - 30,
+    extra: { chat: 'not-json' },
+  });
+  const result = verifyInitDataDetailed(initData, TEST_BOT_TOKEN, { nowSeconds });
+  assert.equal(result.ok, true);
+  assert.equal(result.chat, null);
+});
+
 test('rejects a payload without auth_date', () => {
   const params = new URLSearchParams({
     user: JSON.stringify({ id: 42 }),
