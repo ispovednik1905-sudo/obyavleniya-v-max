@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, DEMO_MODE, getSeller, markListingSold } from '../api';
+import { ApiError, DEMO_MODE, deleteListing, getSeller, markListingSold } from '../api';
 import { localizeError, t } from '../i18n/ru';
 import type { Listing } from '../types';
 import ListingCard from './ListingCard';
@@ -26,6 +26,7 @@ export default function ProfilePage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [markingId, setMarkingId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (!targetId) {
@@ -77,6 +78,21 @@ export default function ProfilePage({
     }
   }
 
+  async function handleDelete(listing: Listing) {
+    if (!window.confirm(t('listing.deleteConfirm', { title: listing.title }))) return;
+    setDeletingId(listing.id);
+    setError(null);
+    try {
+      await deleteListing(listing.id);
+      setListings((current) => current.filter((item) => item.id !== listing.id));
+      toast(t('listing.deletedToast'));
+    } catch (cause) {
+      setError(localizeError(cause));
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
     <section>
       <h1>{t('profile.title')}</h1>
@@ -101,6 +117,9 @@ export default function ProfilePage({
             canMarkSold={isOwner}
             marking={markingId === listing.id}
             onMarkSold={handleMarkSold}
+            canDelete={isOwner}
+            deleting={deletingId === listing.id}
+            onDelete={handleDelete}
             onOpen={() => onOpenListing(listing.id)}
           />
         ))}

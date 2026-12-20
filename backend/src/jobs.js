@@ -275,6 +275,55 @@ async function handleHideListing(job, ctx) {
   return { ok: true };
 }
 
+async function handleDeleteListing(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const maxMessageId = String(job.data?.maxMessageId || '');
+  if (!maxMessageId) return { skipped: 'no_message' };
+
+  if (config.botToken) {
+    await deleteMaxMessage(maxMessageId, config.botToken, config.messagesUrl).catch(async (error) => {
+      await recordSyncLog(pool, {
+        sourcePlatform: 'max',
+        sourceId: maxMessageId,
+        targetPlatform: 'max',
+        status: 'error',
+        errorMessage: `delete: ${safeError(error)}`,
+      }).catch(() => {});
+    });
+  }
+
+  const posts = await pool.query(
+    `SELECT target_chat_id AS vk_group_id, target_message_id AS post_id
+     FROM synced_messages
+     WHERE source_platform = 'max' AND source_message_id = $1 AND target_platform = 'vk'`,
+    [maxMessageId]
+  );
+  for (const post of posts.rows) {
+    try {
+      await deleteVkPost({ pool, config, secrets, vk }, post.vk_group_id, post.post_id);
+    } catch (error) {
+      await recordSyncLog(pool, {
+        sourcePlatform: 'max',
+        sourceId: maxMessageId,
+        targetPlatform: 'vk',
+        targetId: post.post_id,
+        status: 'error',
+        errorMessage: `delete: ${safeError(error)}`,
+      }).catch(() => {});
+    }
+  }
+
+  await pool
+    .query(
+      `DELETE FROM synced_messages
+       WHERE (source_platform = 'max' AND source_message_id = $1)
+          OR (target_platform = 'max' AND target_message_id = $1)`,
+      [maxMessageId]
+    )
+    .catch(() => {});
+  return { ok: true };
+}
+
 async function cleanupMedia(ctx) {
   const { pool, config, storage } = ctx;
   await storage.ensureDirectories();
@@ -329,6 +378,7 @@ export function createJobHandlers(ctx) {
     [JOB_NAMES.vkToMax]: (job) => handleVkToMax(job, ctx),
     [JOB_NAMES.markSold]: (job) => handleMarkSold(job, ctx),
     [JOB_NAMES.hideListing]: (job) => handleHideListing(job, ctx),
+    [JOB_NAMES.deleteListing]: (job) => handleDeleteListing(job, ctx),
     [JOB_NAMES.cleanupMedia]: () => cleanupMedia(ctx),
     [JOB_NAMES.retention]: () => retention(ctx),
   };

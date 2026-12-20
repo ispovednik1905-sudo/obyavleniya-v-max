@@ -685,6 +685,42 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     }
   });
 
+  await t.test('only the seller can delete a listing and its channel post', async () => {
+    const stranger = signInitData({
+      user: { id: 56, username: 'stranger', first_name: 'Stranger', photo_url: '' },
+      botToken: TEST_BOT_TOKEN,
+    });
+    const anonymous = await app.inject({ method: 'DELETE', url: `/api/listings/${listingId}` });
+    assert.equal(anonymous.statusCode, 401);
+
+    const strangerDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/listings/${listingId}`,
+      headers: { 'x-max-init-data': stranger },
+    });
+    assert.equal(strangerDelete.statusCode, 404);
+    assert.equal(strangerDelete.json().code, 'listing.not_found');
+    const stillThere = await pool.query('SELECT id FROM listings WHERE id = $1', [listingId]);
+    assert.equal(stillThere.rows.length, 1);
+
+    const before = jobs.filter((job) => job.name === 'delete_listing').length;
+    const ownDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/listings/${listingId}`,
+      headers: { 'x-max-init-data': user42 },
+    });
+    assert.equal(ownDelete.statusCode, 204);
+    const gone = await pool.query('SELECT id FROM listings WHERE id = $1', [listingId]);
+    assert.equal(gone.rows.length, 0);
+
+    const publicList = await app.inject({ method: 'GET', url: '/api/listings' });
+    assert.ok(!publicList.json().listings.some((item) => item.id === listingId));
+
+    const deleteJobs = jobs.filter((job) => job.name === 'delete_listing');
+    assert.equal(deleteJobs.length, before + 1);
+    assert.equal(deleteJobs[deleteJobs.length - 1].data.maxMessageId, 'mid-42');
+  });
+
   await t.test('admin routes require a role or the break-glass token', async () => {
     const anonymous = await app.inject({ method: 'GET', url: '/api/sync-rules' });
     assert.equal(anonymous.statusCode, 401);

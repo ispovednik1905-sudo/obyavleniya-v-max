@@ -10,12 +10,18 @@ export default function ListingCard({
   canMarkSold = false,
   marking = false,
   onMarkSold,
+  canDelete = false,
+  deleting = false,
+  onDelete,
   onOpen,
 }: {
   listing: Listing;
   canMarkSold?: boolean;
   marking?: boolean;
   onMarkSold?: (listing: Listing) => void;
+  canDelete?: boolean;
+  deleting?: boolean;
+  onDelete?: (listing: Listing) => void;
   onOpen?: (listing: Listing) => void;
 }) {
   const firstImage = listing.images[0];
@@ -55,18 +61,35 @@ export default function ListingCard({
           {t('listing.seller')}:{' '}
           {listing.seller.username ? `@${listing.seller.username}` : listing.seller.first_name}
         </p>
-        {canMarkSold && !listing.is_sold && onMarkSold ? (
-          <button
-            type="button"
-            className="sold-button"
-            disabled={marking}
-            onClick={(event) => {
-              event.stopPropagation();
-              onMarkSold(listing);
-            }}
-          >
-            {marking ? t('listing.markingSold') : t('listing.markSold')}
-          </button>
+        {(canMarkSold && !listing.is_sold && onMarkSold) || (canDelete && onDelete) ? (
+          <div className="card-actions">
+            {canMarkSold && !listing.is_sold && onMarkSold ? (
+              <button
+                type="button"
+                className="sold-button"
+                disabled={marking || deleting}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onMarkSold(listing);
+                }}
+              >
+                {marking ? t('listing.markingSold') : t('listing.markSold')}
+              </button>
+            ) : null}
+            {canDelete && onDelete ? (
+              <button
+                type="button"
+                className="sold-button danger-button"
+                disabled={deleting || marking}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDelete(listing);
+                }}
+              >
+                {deleting ? t('listing.deleting') : t('listing.delete')}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </article>

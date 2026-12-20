@@ -51,6 +51,11 @@ export const ru: Record<string, string> = {
   'listing.markSold': 'Отметить как проданное',
   'listing.markingSold': 'Отмечаем…',
   'listing.soldDone': 'Объявление отмечено проданным',
+  'listing.delete': 'Удалить',
+  'listing.deleting': 'Удаление…',
+  'listing.deleteConfirm':
+    'Удалить объявление «{title}»? Оно будет удалено из профиля и канала MAX.',
+  'listing.deletedToast': 'Объявление удалено',
   'listing.open': 'Открыть объявление',
   'listing.demoImage': 'Фото появится после публикации',
   'listing.noPhoto': 'Нет фото',

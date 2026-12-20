@@ -9,6 +9,7 @@ export const JOB_NAMES = {
   vkToMax: 'vk_to_max',
   markSold: 'mark_sold',
   hideListing: 'hide_listing',
+  deleteListing: 'delete_listing',
   cleanupMedia: 'cleanup_media',
   retention: 'retention',
 };
@@ -89,6 +90,16 @@ export async function enqueueHideListing(queue, listingId) {
   const jobId = `hide-${listingId}`;
   await replaceIfFinished(queue, jobId);
   return queue.add(JOB_NAMES.hideListing, { listingId: Number(listingId) }, { jobId });
+}
+
+export async function enqueueDeleteListing(queue, { listingId, maxMessageId }) {
+  const jobId = `delete-${listingId}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.deleteListing,
+    { listingId: Number(listingId), maxMessageId: String(maxMessageId || '') },
+    { jobId }
+  );
 }
 
 export async function scheduleRecurringJobs(queue) {

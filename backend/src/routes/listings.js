@@ -4,7 +4,7 @@ import { consumeListingQuota, consumeUploadQuota, releaseUploadQuota } from '../
 import { evaluateListingModeration } from '../moderation.js';
 import { normalizePhone } from '../phone.js';
 import { LISTING_SELECT, mapListingRow } from '../listing-view.js';
-import { enqueueListingPublish, enqueueMarkSold } from '../queue.js';
+import { enqueueDeleteListing, enqueueListingPublish, enqueueMarkSold } from '../queue.js';
 import { createListingBodySchema } from '../schemas.js';
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -293,6 +293,73 @@ export function registerListingRoutes(app, ctx) {
       if (queue) await enqueueMarkSold(queue, updated.rows[0].id);
       const row = await pool.query(`${LISTING_SELECT} WHERE l.id = $1`, [updated.rows[0].id]);
       return reply.code(202).send({ listing: mapListingRow(row.rows[0]) });
+    }
+  );
+
+  app.delete(
+    '/api/listings/:id',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string', pattern: '^\\d{1,18}$' } },
+          required: ['id'],
+        },
+      },
+    },
+    async (request, reply) => {
+      const { maxUser } = await auth.requireUser(request);
+      const found = await pool.query(
+        'SELECT id, max_message_id FROM listings WHERE id = $1 AND user_id = $2',
+        [request.params.id, maxUser.id]
+      );
+      const listing = found.rows[0];
+      if (!listing) throw appErrors.listingNotFound();
+
+      const media = await pool.query(
+        `SELECT m.id FROM listing_media lm
+         JOIN media_assets m ON m.id = lm.asset_id
+         WHERE lm.listing_id = $1`,
+        [listing.id]
+      );
+
+      const client = await pool.connect();
+      let removedFiles = [];
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM listing_media WHERE listing_id = $1', [listing.id]);
+        await client.query('DELETE FROM listings WHERE id = $1 AND user_id = $2', [
+          listing.id,
+          maxUser.id,
+        ]);
+        if (media.rows.length) {
+          const removed = await client.query(
+            `DELETE FROM media_assets m
+             WHERE m.id = ANY($1::uuid[])
+               AND NOT EXISTS (SELECT 1 FROM listing_media lm WHERE lm.asset_id = m.id)
+             RETURNING m.file_path`,
+            [media.rows.map((row) => row.id)]
+          );
+          removedFiles = removed.rows.map((row) => row.file_path).filter(Boolean);
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+
+      for (const filePath of removedFiles) {
+        await storage.removeFile(filePath).catch(() => {});
+      }
+      if (listing.max_message_id && queue) {
+        await enqueueDeleteListing(queue, {
+          listingId: Number(listing.id),
+          maxMessageId: listing.max_message_id,
+        });
+      }
+      return reply.code(204).send();
     }
   );
 
