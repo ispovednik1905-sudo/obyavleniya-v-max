@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -20,7 +21,7 @@ export function isPathInside(root, candidate) {
 
 export function createMediaStorage({ config }) {
   const mediaDirectory = path.resolve(config.mediaDirectory);
-  const tempDirectory = path.join(mediaDirectory, '.tmp');
+  const tempDirectory = path.join(os.tmpdir(), 'obyavleniya-max-uploads');
 
   async function ensureDirectories() {
     await fs.mkdir(mediaDirectory, { recursive: true });
