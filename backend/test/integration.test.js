@@ -421,6 +421,20 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     assert.equal(duplicate.statusCode, 200);
     assert.equal(jobs.filter((job) => job.name === 'vk_to_max').length, before + 1);
 
+    const pinned = await app.inject({
+      method: 'POST',
+      url: '/api/webhook/vk',
+      payload: {
+        type: 'wall_post_new',
+        group_id: 1001,
+        event_id: 'evt-pinned',
+        secret: 'super-secret',
+        object: { ...post, id: 503, is_pinned: 1 },
+      },
+    });
+    assert.equal(pinned.statusCode, 200);
+    assert.equal(jobs.filter((job) => job.name === 'vk_to_max').length, before + 1);
+
     const sameIdOtherGroup = await app.inject({
       method: 'POST',
       url: '/api/webhook/vk',

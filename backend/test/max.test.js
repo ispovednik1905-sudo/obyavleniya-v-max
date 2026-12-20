@@ -113,3 +113,21 @@ test('uploadImage prepares an upload, posts the data field and returns a token',
   assert.ok(form instanceof FormData);
   assert.ok(form.get('data'));
 });
+
+test('uploadImage extracts the token from the nested MAX photos response', async () => {
+  const fetchImpl = async (url) => {
+    if (String(url).includes('/uploads')) return jsonResponse({ url: 'https://upload.example/image' });
+    return jsonResponse({ photos: { 0: { token: 'nested-token' } } });
+  };
+
+  const token = await uploadImage(
+    Buffer.from('image-bytes'),
+    'photo.jpg',
+    'image/jpeg',
+    'bot-token',
+    'https://platform.example/uploads?type=image',
+    { fetchImpl }
+  );
+
+  assert.equal(token, 'nested-token');
+});
