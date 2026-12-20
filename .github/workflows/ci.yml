@@ -65,6 +65,9 @@ jobs:
 
       - name: Build frontend
         run: npm run build -w frontend
+        env:
+          NODE_ENV: production
+          VITE_API_URL: /api
 
       - name: Validate Docker image
         run: docker build --tag obyavleniya-max-ci:${GITHUB_SHA} .
