@@ -56,7 +56,7 @@
 
 ## 5. TLS
 
-- Входящий контур: Let's Encrypt для `kilocloud.online` (+ `www` → 301).
+- Входящий контур: Let's Encrypt для домена приложения (+ `www` → 301); домен задаётся через `APP_DOMAIN` и `APP_URL`.
 - Исходящий контур: Russian Trusted Root CA в образах `api`/`worker` и на хосте,
   `NODE_EXTRA_CA_CERTS` указывает на установленный сертификат.
 - Запрещено отключать проверку TLS: `NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`,

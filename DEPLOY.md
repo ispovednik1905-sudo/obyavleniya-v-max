@@ -1,8 +1,9 @@
 # Деплой «Объявления в МАКС» на VPS
 
-Production: `https://kilocloud.online` (VPS #532723, Ubuntu 24.04).
-Соседний сервис «Такси Иван» (`taxi-max-backend.service`, `taxi_max`, `taxi-max.conf`,
-`taxi-max-backup.timer`) не трогаем.
+Production-домен задаётся отдельно (nginx-шаблоны `infra/nginx/app*.template`, `APP_DOMAIN`;
+GitHub variable `APP_URL`). `kilocloud.online` отключён от приложения 20.12.2026.
+VPS #532723, Ubuntu 24.04. Соседний сервис «Такси Иван» (`taxi-max-backend.service`, `taxi_max`,
+`taxi-max.conf`, `taxi-max-backup.timer`) не трогаем.
 
 ## 1. Что где лежит
 
@@ -20,8 +21,8 @@ redis `127.0.0.1:6380`. Наружу открыты только 22/80/443 (UFW 
 
 ### 2.1. DNS
 
-`A @ → 132.243.230.77`, `A www → 132.243.230.77` (при желании `AAAA`).
-Проверка: `Resolve-DnsName kilocloud.online -Type A`.
+Для выбранного домена: `A @ → 132.243.230.77`, `A www → 132.243.230.77` (при желании `AAAA`).
+Проверка: `Resolve-DnsName <APP_DOMAIN> -Type A`.
 
 ### 2.2. Базовая настройка сервера
 
@@ -45,30 +46,28 @@ sudo chmod 600 .env
 sudo install -d -m 0755 -o 1000 -g 1000 /opt/obyavleniya-max/data/media
 ```
 
-### 2.3. nginx и Let's Encrypt
+### 2.3. nginx и Let's Encrypt (новый домен)
 
-Перед любым изменением nginx — бэкап:
+`kilocloud.online` отключён: его vhost заменён заглушкой (444 / `ssl_reject_handshake`),
+сертификат удалён. Для нового домена:
 
 ```bash
+APP_DOMAIN=app.example
 sudo tar -czf /root/nginx-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz /etc/nginx
-```
 
-Порядок первого выпуска сертификата: сначала HTTP-only vhost, затем certbot,
-и только потом полный vhost с TLS (иначе `nginx -t` упадёт из-за отсутствующих
-файлов сертификата).
-
-```bash
 # 1. HTTP-only: ACME-челлендж и редирект, без ssl_* директив
-sudo cp infra/nginx/kilocloud.online.http.conf /etc/nginx/sites-available/kilocloud.online.conf
-sudo ln -sf /etc/nginx/sites-available/kilocloud.online.conf /etc/nginx/sites-enabled/kilocloud.online.conf
+sed "s/__DOMAIN__/${APP_DOMAIN}/g" infra/nginx/app.http.conf.template \
+  | sudo tee /etc/nginx/sites-available/obyavleniya-max.conf >/dev/null
+sudo ln -sf /etc/nginx/sites-available/obyavleniya-max.conf /etc/nginx/sites-enabled/obyavleniya-max.conf
 sudo nginx -t && sudo systemctl reload nginx
 
 # 2. Выпуск сертификата через webroot (nginx уже отдаёт /.well-known/acme-challenge/)
 sudo certbot certonly --webroot -w /var/www/certbot \
-  -d kilocloud.online -d www.kilocloud.online
+  -d "${APP_DOMAIN}" -d "www.${APP_DOMAIN}"
 
 # 3. Полный vhost с TLS
-sudo cp infra/nginx/kilocloud.online.conf /etc/nginx/sites-available/kilocloud.online.conf
+sed "s/__DOMAIN__/${APP_DOMAIN}/g" infra/nginx/app.conf.template \
+  | sudo tee /etc/nginx/sites-available/obyavleniya-max.conf >/dev/null
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -87,12 +86,12 @@ POSTGRES_PASSWORD=<strong-password>
 MAX_BOT_TOKEN=<token из business.max.ru>
 MAX_BOT_USERNAME=<username бота>
 PUBLISH_CHAT_ID=<chat_id канала>
-MINI_APP_URL=https://kilocloud.online/
+MINI_APP_URL=https://app.example/
 MAX_ALERT_CHAT_ID=
 ADMIN_TOKEN=<openssl rand -hex 32>
 SECRETS_KEY=<openssl rand -base64 32>
 SECRETS_KEY_VERSION=1
-CORS_ORIGINS=https://kilocloud.online
+CORS_ORIGINS=https://app.example
 TRUST_PROXY=1
 PRIVACY_VERSION=2026-12-01
 SYNC_ENABLED=false
@@ -167,6 +166,7 @@ Repository → Settings → Secrets and variables → Actions.
 | Secret | `DEPLOY_USER` | `deploy` |
 | Secret | `DEPLOY_KNOWN_HOSTS` | вывод `ssh-keyscan -H <host>` |
 | Variable | `DEPLOY_ENABLED` | `true` — включить деплой; иначе job пропускается |
+| Variable | `APP_URL` | `https://<домен>` — публичный smoke `/api/ready`; пусто — smoke пропускается |
 
 Публичная часть ключа добавляется в `/home/deploy/.ssh/authorized_keys`.
 После настройки ключей отключить вход root по паролю (`PasswordAuthentication no`,
@@ -207,7 +207,7 @@ sudo -u deploy git checkout -f -B main origin/main
    ожидание `http://127.0.0.1:3001/api/ready` до 60 секунд.
 5. Только после успешного readiness — `rsync -az --delete frontend-dist/`
    в `/var/www/obyavleniya-max`.
-6. Smoke: `https://kilocloud.online/api/ready`, до 60 секунд; ошибка — деплой красный.
+6. Smoke: `${APP_URL}/api/ready` (если задана variable `APP_URL`), до 60 секунд; ошибка — деплой красный. Если `APP_URL` пуста, выполняется только локальный readiness на сервере.
 
 Ошибка проверки предка или сборки останавливает деплой до остановки сервисов.
 Ошибка миграции оставляет `api`/`worker` остановленными, а статику — не обновлённой:
@@ -305,8 +305,9 @@ cd /opt/obyavleniya-max
 sudo -u deploy docker compose ps
 sudo -u deploy docker compose logs -f --tail=200 api worker
 sudo -u deploy docker compose exec postgres pg_isready -U ads_user -d obyavleniya_max
-curl -fsS https://kilocloud.online/api/health
-curl -fsS https://kilocloud.online/api/ready
+curl -fsS http://127.0.0.1:3001/api/health
+curl -fsS http://127.0.0.1:3001/api/ready
+curl -fsS "${APP_URL}/api/ready"   # если домен подключён
 sudo nginx -t
 ```
 
