@@ -199,6 +199,16 @@ function isAttachmentNotReady(status, bodyText) {
   return status === 400 && /attachment\.not\.ready/i.test(bodyText || '');
 }
 
+function extractSentMessageId(result) {
+  const value =
+    result?.message?.body?.mid ??
+    result?.message?.mid ??
+    result?.body?.mid ??
+    result?.mid ??
+    null;
+  return value ? String(value) : null;
+}
+
 export async function publishMaxMessage(
   { chatId, text, attachments = [], format = 'markdown' },
   token,
@@ -234,7 +244,7 @@ export async function publishMaxMessage(
       return {
         result,
         message: result?.message ?? null,
-        mid: result?.message?.mid ? String(result.message.mid) : null,
+        mid: extractSentMessageId(result),
       };
     }
     if (attempt < retryDelays.length && isAttachmentNotReady(response.status, responseText)) {
