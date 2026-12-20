@@ -89,7 +89,7 @@ npm run db:migrate:dry
 
 ## Деплой
 
-Production-домен подключается отдельно (шаблоны `infra/nginx/app*.template`, GitHub variable `APP_URL`); `kilocloud.online` отключён от приложения 20.12.2026. Пошаговый runbook, переменные и откат — в [DEPLOY.md](DEPLOY.md), безопасность и ротация — в [SECURITY.md](SECURITY.md).
+Production-домен: `объявлениямакс.рф` (`xn--80abdmpndkhf6b8fzcf.xn--p1ai`). Он подключается через `infra/nginx/app*.template`, `scripts/setup-domain.sh` и GitHub variable `APP_URL` после настройки DNS; `kilocloud.online` отключён от приложения 20.12.2026. Пошаговый runbook, переменные и откат — в [DEPLOY.md](DEPLOY.md), безопасность и ротация — в [SECURITY.md](SECURITY.md).
 
 Исходящие вызовы `platform-api2.max.ru` требуют Russian Trusted Root CA: сертификат ставится в образы и на хост, Node использует `NODE_EXTRA_CA_CERTS`. Не отключайте проверку TLS (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`).
 
