@@ -243,3 +243,12 @@ export const adminUserBodySchema = {
     role: { type: 'string', enum: ['admin', 'moderator'] },
   },
 };
+
+export const publishChatBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['chatId'],
+  properties: {
+    chatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
+  },
+};

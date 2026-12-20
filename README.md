@@ -87,6 +87,8 @@ npm run db:migrate:dry
 
 Сообщества VK добавляются в админке: токен и callback-секрет шифруются `SECRETS_KEY`, confirmation code хранится открыто. Для подключения через **«Войти через VK ID»** задайте `VK_CLIENT_ID`, `VK_CLIENT_SECRET` и `VK_REDIRECT_URI` (`https://<домен>/api/admin/vk/oauth/callback`): кнопка в админке проведёт OAuth, покажет сообщества, где вы администратор/редактор, сохранит токен зашифрованным и создаст правило `MAX → VK` для `PUBLISH_CHAT_ID`.
 
+Канал публикации MAX определяется автоматически: при `MAX_WEBHOOK_SECRET` админка подписывает бота на `POST /api/max/webhook` дополнительной подпиской MAX, сохраняет `chat_id` из событий (`bot_added` и др.) и `initData`, а выбранный чат хранится в `app_settings` с приоритетом над `PUBLISH_CHAT_ID`.
+
 ## Деплой
 
 Production-домен: `объявлениямакс.рф` (`xn--80abdmpndkhf6b8fzcf.xn--p1ai`). Он подключается через `infra/nginx/app*.template`, `scripts/setup-domain.sh` и GitHub variable `APP_URL` после настройки DNS; `kilocloud.online` отключён от приложения 20.12.2026. Пошаговый runbook, переменные и откат — в [DEPLOY.md](DEPLOY.md), безопасность и ротация — в [SECURITY.md](SECURITY.md).

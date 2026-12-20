@@ -17,8 +17,9 @@ import { registerWebhookRoutes } from './routes/webhook.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerModerationRoutes } from './routes/moderation.js';
 import { registerVkOAuthRoutes } from './routes/vk-oauth.js';
+import { registerMaxWebhookRoutes } from './routes/max-webhook.js';
 
-const RATE_LIMIT_EXEMPT = new Set(['/api/health', '/api/ready', '/api/webhook/vk']);
+const RATE_LIMIT_EXEMPT = new Set(['/api/health', '/api/ready', '/api/webhook/vk', '/api/max/webhook']);
 
 export async function buildApp({ config, pool, queue, redis, logger = true }) {
   const app = Fastify({
@@ -72,6 +73,7 @@ export async function buildApp({ config, pool, queue, redis, logger = true }) {
   registerMediaRoutes(app, ctx);
   registerListingRoutes(app, ctx);
   registerWebhookRoutes(app, ctx);
+  registerMaxWebhookRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
   registerVkOAuthRoutes(app, ctx);
   registerModerationRoutes(app, ctx);

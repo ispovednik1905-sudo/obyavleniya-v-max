@@ -1,11 +1,33 @@
 import crypto from 'node:crypto';
 import { waitForMaxRateLimit } from './rate-limiter.js';
 import { backendMessages } from './i18n/ru.js';
+import { normalizeMaxChatType } from './settings.js';
 
 export const MAX_TEXT_LIMIT = 4000;
 export const MAX_DESCRIPTION_LIMIT = 3000;
 export const MAX_TITLE_LIMIT = 200;
 export const MAX_IMAGES = 10;
+export const MAX_WEBHOOK_UPDATE_TYPES = [
+  'bot_added',
+  'bot_removed',
+  'bot_started',
+  'bot_stopped',
+  'chat_title_changed',
+  'bot_admin_permissions_changed',
+  'message_chat_created',
+];
+
+function parseInitDataChat(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.id === undefined || parsed.id === null) return null;
+    const type = typeof parsed.type === 'string' ? parsed.type.trim().toLowerCase() : '';
+    return { id: String(parsed.id), ...(type ? { type } : {}) };
+  } catch {
+    return null;
+  }
+}
 
 export function verifyInitDataDetailed(initData, botToken, options = {}) {
   const {
@@ -21,6 +43,7 @@ export function verifyInitDataDetailed(initData, botToken, options = {}) {
         ok: true,
         reason: 'dev',
         user: { id: 'dev-user', username: 'developer', first_name: 'Developer', photo_url: '' },
+        chat: null,
       };
     }
     return { ok: false, reason: 'missing' };
@@ -75,6 +98,7 @@ export function verifyInitDataDetailed(initData, botToken, options = {}) {
       photo_url: typeof user.photo_url === 'string' ? user.photo_url : '',
       language_code: typeof user.language_code === 'string' ? user.language_code : 'ru',
     },
+    chat: parseInitDataChat(params.get('chat')),
   };
 }
 
@@ -315,5 +339,71 @@ export async function deleteMaxMessage(messageId, token, messagesUrl, options = 
     throw withRetryAfter(error, response);
   }
   return true;
+}
+
+function maxApiOrigin(messagesUrl) {
+  try {
+    return new URL(messagesUrl).origin;
+  } catch {
+    return 'https://platform-api2.max.ru';
+  }
+}
+
+export async function getMaxChat(chatId, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch, timeoutMs = 5000 } = options;
+  const response = await fetchImpl(
+    `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}`,
+    {
+      headers: authHeader(token),
+      signal:
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(timeoutMs)
+          : undefined,
+    }
+  );
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null);
+  if (!body || typeof body !== 'object') return null;
+  return {
+    id: String(body.chat_id ?? chatId),
+    type: normalizeMaxChatType(body.type),
+    title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : null,
+    status: typeof body.status === 'string' ? body.status : null,
+  };
+}
+
+export async function listMaxSubscriptions(token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch } = options;
+  const response = await fetchImpl(`${maxApiOrigin(messagesUrl)}/subscriptions`, {
+    headers: authHeader(token),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body?.message || `MAX subscriptions API returned ${response.status}`);
+  }
+  const list = Array.isArray(body?.subscriptions) ? body.subscriptions : [];
+  return list.map((item) => ({
+    url: String(item?.url || ''),
+    updateTypes: Array.isArray(item?.update_types) ? item.update_types.map(String) : [],
+  }));
+}
+
+export async function subscribeMaxWebhook(
+  token,
+  messagesUrl,
+  { url, secret, updateTypes = MAX_WEBHOOK_UPDATE_TYPES },
+  options = {}
+) {
+  const { fetchImpl = fetch } = options;
+  const response = await fetchImpl(`${maxApiOrigin(messagesUrl)}/subscriptions`, {
+    method: 'POST',
+    headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, secret, update_types: updateTypes }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body?.success === false) {
+    throw new Error(body?.message || `MAX subscription API returned ${response.status}`);
+  }
+  return { ok: true };
 }
 

@@ -9,6 +9,7 @@ import {
   listVkAdminCommunities,
   resolveVkRedirectUri,
 } from '../vk-oauth.js';
+import { getEffectivePublishChatId } from '../settings.js';
 
 const MESSAGES = backendMessages.vkOauth;
 
@@ -235,6 +236,7 @@ export function registerVkOAuthRoutes(app, ctx) {
       const community = communities.find((item) => Number(item.id) === vkGroupId);
       if (!community) throw appErrors.validationField('vk_group', MESSAGES.selectFailed);
 
+      const publishChatId = await getEffectivePublishChatId(pool, config);
       const client = await pool.connect();
       let groupRow;
       let ruleId = null;
@@ -254,7 +256,7 @@ export function registerVkOAuthRoutes(app, ctx) {
         );
         groupRow = groupResult.rows[0];
 
-        if (config.publishChatId) {
+        if (publishChatId) {
           const ruleResult = await client.query(
             `INSERT INTO sync_rules (max_chat_id, vk_group_id, direction, vk_hashtag, enabled)
              VALUES ($1, $2, 'max_to_vk', $3, TRUE)
@@ -262,7 +264,7 @@ export function registerVkOAuthRoutes(app, ctx) {
                SET direction = 'max_to_vk', vk_hashtag = EXCLUDED.vk_hashtag,
                    enabled = TRUE, updated_at = NOW()
              RETURNING id`,
-            [config.publishChatId, vkGroupId, MESSAGES.defaultHashtag]
+            [publishChatId, vkGroupId, MESSAGES.defaultHashtag]
           );
           ruleId = Number(ruleResult.rows[0].id);
         }
@@ -304,7 +306,7 @@ export function registerVkOAuthRoutes(app, ctx) {
         },
         ruleId,
         ruleCreated: Boolean(ruleId),
-        needsMaxChat: !config.publishChatId,
+        needsMaxChat: !publishChatId,
         syncEnabled: Boolean(config.syncEnabled),
       });
     }

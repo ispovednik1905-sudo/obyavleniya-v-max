@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { appErrors } from './errors.js';
 import { verifyInitDataDetailed } from './max.js';
 import { upsertUser } from './users.js';
+import { recordMaxChat } from './settings.js';
 import { createSlidingWindowLimiter } from './rate-limiter.js';
 
 export function secureStringEqual(actual, expected) {
@@ -47,6 +48,12 @@ export function createAuthService({ pool, config, now = Date.now }) {
     }
   }
 
+  async function rememberChat(result) {
+    if (result?.chat?.id) {
+      await recordMaxChat(pool, { ...result.chat, updateType: 'init_data' }).catch(() => {});
+    }
+  }
+
   async function authenticate(request) {
     const result = verify(request);
     if (!result.ok) {
@@ -54,6 +61,7 @@ export function createAuthService({ pool, config, now = Date.now }) {
       throw appErrors.authInvalid();
     }
     const dbUser = await upsertUser(pool, result.user);
+    await rememberChat(result);
     return { maxUser: result.user, dbUser };
   }
 
@@ -109,6 +117,7 @@ export function createAuthService({ pool, config, now = Date.now }) {
     }
     const result = verify(request);
     if (!result.ok) return null;
+    await rememberChat(result);
     const row = await pool.query('SELECT role FROM admin_users WHERE max_user_id = $1', [result.user.id]);
     const role = row.rows[0]?.role;
     if (!role) return { role: null, via: 'initData', maxUserId: result.user.id };

@@ -20,6 +20,7 @@ import { uploadListingImages } from './listing-media.js';
 import { backendMessages } from './i18n/ru.js';
 import { isPathInside } from './upload.js';
 import { JOB_NAMES } from './queue.js';
+import { getEffectivePublishChatId } from './settings.js';
 
 async function recordSyncLog(pool, entry) {
   await pool.query(
@@ -193,6 +194,7 @@ async function handleMarkSold(job, ctx) {
     ...listing,
     category_label: listing.category_label || listing.category_code || '',
   };
+  const publishChatId = await getEffectivePublishChatId(pool, config);
   const imageTokens = await uploadListingImages(pool, config, listing.id);
   const attachments = buildListingAttachments({
     imageTokens,
@@ -204,7 +206,7 @@ async function handleMarkSold(job, ctx) {
       messageId: listing.max_message_id,
       text: backendMessages.post.soldText(buildListingText(listingView)),
       attachments,
-      chatId: config.publishChatId,
+      chatId: publishChatId,
     },
     config.botToken,
     config.messagesUrl
@@ -212,11 +214,7 @@ async function handleMarkSold(job, ctx) {
 
   if (config.syncEnabled) {
     const vkText = backendMessages.post.soldText(buildVkText(listingView));
-    const posts = await loadVkPostsForListing(
-      pool,
-      listing.max_message_id,
-      config.publishChatId
-    );
+    const posts = await loadVkPostsForListing(pool, listing.max_message_id, publishChatId);
     for (const post of posts) {
       try {
         await editVkPost({ pool, config, secrets, vk }, post.vk_group_id, post.post_id, vkText);
@@ -255,11 +253,8 @@ async function handleHideListing(job, ctx) {
       }
     );
 
-    const posts = await loadVkPostsForListing(
-      pool,
-      listing.max_message_id,
-      config.publishChatId
-    );
+    const publishChatId = await getEffectivePublishChatId(pool, config);
+    const posts = await loadVkPostsForListing(pool, listing.max_message_id, publishChatId);
     for (const post of posts) {
       try {
         await deleteVkPost({ pool, config, secrets, vk }, post.vk_group_id, post.post_id);
