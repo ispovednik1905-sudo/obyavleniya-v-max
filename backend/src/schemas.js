@@ -134,7 +134,7 @@ export const syncRuleBodySchema = {
   additionalProperties: false,
   required: ['maxChatId', 'vkGroupId', 'direction'],
   properties: {
-    maxChatId: { type: 'string', pattern: '^\\d{1,30}$' },
+    maxChatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
     vkGroupId: { type: 'integer', minimum: 1 },
     direction: { type: 'string', enum: ['max_to_vk', 'vk_to_max', 'both'] },
     vkHashtag: { type: 'string', maxLength: 65 },

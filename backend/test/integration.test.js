@@ -555,6 +555,22 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     }
   });
 
+  await t.test('admin can create a sync rule for a negative channel id', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/sync-rules',
+      headers: { authorization: 'Bearer admin-token' },
+      payload: {
+        maxChatId: '-75951656555061',
+        vkGroupId: 555111,
+        direction: 'max_to_vk',
+        vkHashtag: '#объявление',
+      },
+    });
+    assert.equal(created.statusCode, 201);
+    assert.equal(created.json().rule.maxChatId, '-75951656555061');
+  });
+
   await t.test('MAX webhook and initData expose chats for publish channel selection', async () => {
     const wrongSecret = await app.inject({
       method: 'POST',
