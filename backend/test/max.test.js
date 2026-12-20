@@ -40,6 +40,24 @@ test('publishMaxMessage sends chat_id in the query and markdown format in the bo
   assert.equal(body.text, 'hello');
 });
 
+test('publishMaxMessage reads the message id from message.body.mid', async () => {
+  const fetchImpl = async () =>
+    jsonResponse({
+      message: {
+        recipient: { chat_id: -75951656555061, chat_type: 'channel' },
+        body: { mid: 'mid.body.1', seq: 1, text: 'hello' },
+      },
+    });
+
+  const result = await publishMaxMessage(
+    { chatId: '-75951656555061', text: 'hello' },
+    'token',
+    'https://platform.example/messages',
+    { fetchImpl, limiter: noLimiter }
+  );
+  assert.equal(result.mid, 'mid.body.1');
+});
+
 test('publishMaxMessage retries attachment.not.ready responses', async () => {
   let attempts = 0;
   const fetchImpl = async () => {
