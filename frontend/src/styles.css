@@ -197,6 +197,8 @@ button:active { transform: translateY(1px); }
 .badge-age { background: #f1f6fc; color: #1668a8; }
 .badge-admin { background: #e7f3e9; color: #1f6b36; }
 .sold-button { margin-top: 8px; padding: 8px 12px; font-size: 13px; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.card-actions .sold-button { margin-top: 0; }
 
 .seller-profile { text-align: center; background: white; border-radius: 12px; padding: 18px; }
 .seller-profile img, .avatar { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }

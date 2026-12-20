@@ -205,6 +205,14 @@ export async function createListing(input: CreateListingInput): Promise<{ id: nu
   });
 }
 
+export async function deleteListing(listingId: number): Promise<void> {
+  if (DEMO_MODE) {
+    writeDemoListings(readDemoListings().filter((item) => item.id !== listingId));
+    return;
+  }
+  await request<void>(`/listings/${listingId}`, { method: 'DELETE', headers: initDataHeaders() });
+}
+
 export async function markListingSold(listingId: number): Promise<Listing> {
   if (DEMO_MODE) {
     const listings = readDemoListings();
