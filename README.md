@@ -85,7 +85,7 @@ npm run db:migrate:dry
    `POST /api/admin/users {"maxUserId":"<id>","role":"admin"}`.
 3. Дальше админка доступна по `X-Max-Init-Data`; `ADMIN_TOKEN` остаётся break-glass и ограничен 10 неудачными попытками в минуту на IP.
 
-Сообщества VK добавляются в админке: токен и callback-секрет шифруются `SECRETS_KEY`, confirmation code хранится открыто.
+Сообщества VK добавляются в админке: токен и callback-секрет шифруются `SECRETS_KEY`, confirmation code хранится открыто. Для подключения через **«Войти через VK ID»** задайте `VK_CLIENT_ID`, `VK_CLIENT_SECRET` и `VK_REDIRECT_URI` (`https://<домен>/api/admin/vk/oauth/callback`): кнопка в админке проведёт OAuth, покажет сообщества, где вы администратор/редактор, сохранит токен зашифрованным и создаст правило `MAX → VK` для `PUBLISH_CHAT_ID`.
 
 ## Деплой
 

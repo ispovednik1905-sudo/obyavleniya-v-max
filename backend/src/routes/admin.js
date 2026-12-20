@@ -1,6 +1,7 @@
 import { appErrors } from '../errors.js';
 import { invalidateCategoriesCache } from './public.js';
 import { checkVkGroup } from '../sync-platforms.js';
+import { isVkOAuthConfigured, resolveVkRedirectUri } from '../vk-oauth.js';
 import {
   adminUserBodySchema,
   categoryBodySchema,
@@ -326,7 +327,11 @@ export function registerAdminRoutes(app, ctx) {
   app.get('/api/admin/vk-groups', async (request) => {
     await admin(request);
     const result = await pool.query('SELECT * FROM vk_groups ORDER BY vk_group_id');
-    return { groups: result.rows.map(vkGroupResponse) };
+    return {
+      groups: result.rows.map(vkGroupResponse),
+      oauthConfigured: Boolean(isVkOAuthConfigured(config) && secrets),
+      oauthRedirectUri: resolveVkRedirectUri(config),
+    };
   });
 
   app.post('/api/admin/vk-groups', { schema: { body: vkGroupBodySchema } }, async (request, reply) => {

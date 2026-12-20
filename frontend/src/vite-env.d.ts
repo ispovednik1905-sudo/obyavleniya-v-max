@@ -14,6 +14,7 @@ declare global {
     WebApp?: {
       ready: () => void;
       close: () => void;
+      openLink?: (url: string) => void;
       initData?: string;
       initDataUnsafe?: {
         start_param?: string;

@@ -125,6 +125,9 @@ export function loadConfig(env = process.env) {
     vkApiUrl: optional(env, 'VK_API_URL', 'https://api.vk.com/method'),
     vkConfirmationCode: optional(env, 'VK_CONFIRMATION_CODE'),
     vkCallbackSecret: optional(env, 'VK_CALLBACK_SECRET'),
+    vkClientId: optional(env, 'VK_CLIENT_ID'),
+    vkClientSecret: optional(env, 'VK_CLIENT_SECRET'),
+    vkRedirectUri: optional(env, 'VK_REDIRECT_URI'),
     imageTag: optional(env, 'IMAGE_TAG', 'dev'),
     quotas: {
       listingsPerDay: parseInteger(env, 'LISTINGS_PER_DAY', { min: 1, max: 1000, fallback: 20 }),

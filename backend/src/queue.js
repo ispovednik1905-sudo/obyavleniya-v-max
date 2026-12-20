@@ -21,12 +21,23 @@ export function createRedisConnection(config, options = {}) {
   });
 }
 
+export function computeRetryDelay(attemptsMade, error) {
+  const attempt = Math.max(1, Number(attemptsMade) || 1);
+  const base = Math.min(2000 * 2 ** Math.min(attempt - 1, 5), 60_000);
+  const retryAfterSeconds = Number(error?.retryAfter);
+  const retryAfterMs =
+    Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+      ? Math.min(retryAfterSeconds * 1000, 3_600_000)
+      : 0;
+  return Math.max(base, retryAfterMs);
+}
+
 export function createQueue(connection) {
   return new Queue(QUEUE_NAME, {
     connection,
     defaultJobOptions: {
       attempts: 5,
-      backoff: { type: 'exponential', delay: 2000 },
+      backoff: { type: 'custom', delay: 2000 },
       removeOnComplete: 1000,
       removeOnFail: 5000,
     },
