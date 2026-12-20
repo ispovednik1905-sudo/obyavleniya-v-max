@@ -571,6 +571,35 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     assert.equal(created.json().rule.maxChatId, '-75951656555061');
   });
 
+  await t.test('admin can disconnect a VK community and see its rule count', async () => {
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/admin/vk-groups',
+      headers: { authorization: 'Bearer admin-token' },
+    });
+    assert.equal(list.statusCode, 200);
+    const listed = list.json().groups.find((group) => group.vkGroupId === 555111);
+    assert.equal(listed.rulesCount, 2);
+
+    const group = await pool.query('SELECT id FROM vk_groups WHERE vk_group_id = 555111');
+    assert.equal(group.rows.length, 1);
+    const anon = await app.inject({
+      method: 'POST',
+      url: `/api/admin/vk-groups/${group.rows[0].id}/disconnect`,
+    });
+    assert.equal(anon.statusCode, 401);
+    const disconnected = await app.inject({
+      method: 'POST',
+      url: `/api/admin/vk-groups/${group.rows[0].id}/disconnect`,
+      headers: { authorization: 'Bearer admin-token' },
+    });
+    assert.equal(disconnected.statusCode, 204);
+    const goneGroup = await pool.query('SELECT id FROM vk_groups WHERE vk_group_id = 555111');
+    assert.equal(goneGroup.rows.length, 0);
+    const goneRules = await pool.query('SELECT id FROM sync_rules WHERE vk_group_id = 555111');
+    assert.equal(goneRules.rows.length, 0);
+  });
+
   await t.test('MAX webhook and initData expose chats for publish channel selection', async () => {
     const wrongSecret = await app.inject({
       method: 'POST',

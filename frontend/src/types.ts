@@ -102,6 +102,7 @@ export type VkGroup = {
   enabled: boolean;
   hasToken: boolean;
   hasSecret: boolean;
+  rulesCount: number;
   confirmationCode: string;
   keyVersion: number;
 };

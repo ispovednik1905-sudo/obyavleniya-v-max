@@ -455,12 +455,15 @@ export default function AdminPage() {
     }
   }
 
-  async function deleteVkGroup(group: VkGroup) {
-    if (!window.confirm(t('vk.deleteConfirm', { id: group.vkGroupId }))) return;
+  async function disconnectVkGroup(group: VkGroup) {
+    if (!window.confirm(t('vk.disconnectConfirm', { name: group.name || String(group.vkGroupId) }))) {
+      return;
+    }
     setBusyId(`vk-${group.id}`);
+    setError(null);
     try {
-      await api(`/admin/vk-groups/${group.id}`, { method: 'DELETE' });
-      toast(t('toast.deleted'));
+      await api(`/admin/vk-groups/${group.id}/disconnect`, { method: 'POST' });
+      toast(t('vk.disconnected'));
       refresh();
     } catch (cause) {
       setError(localizeError(cause));
@@ -883,69 +886,25 @@ export default function AdminPage() {
                 </div>
               )}
               <div className="sync-notice">
+                <h2>{t('vk.oauthTitle')}</h2>
                 <p>{t('vk.oauthHint')}</p>
-                <button
-                  type="button"
-                  onClick={() => void startVkOAuth()}
-                  disabled={!vkOauthConfigured || busyId === 'vk-oauth'}
-                >
-                  {t('vk.oauthButton')}
-                </button>
+                <div className="sync-actions">
+                  <button
+                    type="button"
+                    onClick={() => void startVkOAuth()}
+                    disabled={!vkOauthConfigured || !publishChatId || busyId === 'vk-oauth'}
+                  >
+                    {t('vk.oauthButton')}
+                  </button>
+                </div>
+                {publishChatId ? null : <p className="muted">{t('vk.needMaxChat')}</p>}
                 {!vkOauthConfigured ? <p className="muted">{t('vk.oauthNotConfigured')}</p> : null}
                 {vkOauthRedirectUri ? (
                   <p className="muted">{t('vk.oauthRedirectUri', { uri: vkOauthRedirectUri })}</p>
                 ) : null}
               </div>
-              <p>{t('vk.description')}</p>
-              <form className="sync-form" onSubmit={addVkGroup}>
-                <label>
-                  {t('vk.groupId')}
-                  <input
-                    required
-                    inputMode="numeric"
-                    value={vkForm.vkGroupId}
-                    onChange={(event) => setVkForm({ ...vkForm, vkGroupId: event.target.value })}
-                  />
-                </label>
-                <label>
-                  {t('vk.name')}
-                  <input
-                    value={vkForm.name}
-                    onChange={(event) => setVkForm({ ...vkForm, name: event.target.value })}
-                  />
-                </label>
-                <label>
-                  {t('vk.token')}
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={vkForm.token}
-                    onChange={(event) => setVkForm({ ...vkForm, token: event.target.value })}
-                    placeholder={t('vk.tokenKeep')}
-                  />
-                </label>
-                <label>
-                  {t('vk.secret')}
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={vkForm.callbackSecret}
-                    onChange={(event) => setVkForm({ ...vkForm, callbackSecret: event.target.value })}
-                    placeholder={t('vk.secretKeep')}
-                  />
-                </label>
-                <label>
-                  {t('vk.confirmation')}
-                  <input
-                    value={vkForm.confirmationCode}
-                    onChange={(event) => setVkForm({ ...vkForm, confirmationCode: event.target.value })}
-                  />
-                </label>
-                <button type="submit" disabled={busyId === 'add-vk'}>
-                  {t('vk.add')}
-                </button>
-              </form>
 
+              <h2>{t('vk.connected')}</h2>
               {vkGroups.length === 0 ? <p className="muted">{t('vk.empty')}</p> : null}
               <div className="sync-list">
                 {vkGroups.map((group) => (
@@ -959,8 +918,8 @@ export default function AdminPage() {
                         {group.hasSecret ? t('vk.hasSecret') : t('vk.noSecret')}
                         {group.confirmationCode ? ` · ${group.confirmationCode}` : ''}
                       </p>
-                      <span className={group.enabled ? 'sync-enabled' : 'sync-disabled'}>
-                        {group.enabled ? t('common.enabled') : t('common.disabled')}
+                      <span className={group.rulesCount > 0 ? 'sync-enabled' : 'sync-disabled'}>
+                        {group.rulesCount > 0 ? t('vk.ruleActive') : t('vk.ruleMissing')}
                       </span>
                     </div>
                     <div className="sync-actions">
@@ -984,14 +943,71 @@ export default function AdminPage() {
                         type="button"
                         className="danger-button"
                         disabled={busyId === `vk-${group.id}`}
-                        onClick={() => void deleteVkGroup(group)}
+                        onClick={() => void disconnectVkGroup(group)}
                       >
-                        {t('common.delete')}
+                        {t('vk.disconnect')}
                       </button>
                     </div>
                   </article>
                 ))}
               </div>
+
+              <details className="manual-vk">
+                <summary>{t('vk.manualTitle')}</summary>
+                <p>{t('vk.description')}</p>
+                <form className="sync-form" onSubmit={addVkGroup}>
+                  <label>
+                    {t('vk.groupId')}
+                    <input
+                      required
+                      inputMode="numeric"
+                      value={vkForm.vkGroupId}
+                      onChange={(event) => setVkForm({ ...vkForm, vkGroupId: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    {t('vk.name')}
+                    <input
+                      value={vkForm.name}
+                      onChange={(event) => setVkForm({ ...vkForm, name: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    {t('vk.token')}
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={vkForm.token}
+                      onChange={(event) => setVkForm({ ...vkForm, token: event.target.value })}
+                      placeholder={t('vk.tokenKeep')}
+                    />
+                  </label>
+                  <label>
+                    {t('vk.secret')}
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={vkForm.callbackSecret}
+                      onChange={(event) =>
+                        setVkForm({ ...vkForm, callbackSecret: event.target.value })
+                      }
+                      placeholder={t('vk.secretKeep')}
+                    />
+                  </label>
+                  <label>
+                    {t('vk.confirmation')}
+                    <input
+                      value={vkForm.confirmationCode}
+                      onChange={(event) =>
+                        setVkForm({ ...vkForm, confirmationCode: event.target.value })
+                      }
+                    />
+                  </label>
+                  <button type="submit" disabled={busyId === 'add-vk'}>
+                    {t('vk.add')}
+                  </button>
+                </form>
+              </details>
             </div>
           ) : null}
 
