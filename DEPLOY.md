@@ -106,15 +106,22 @@ PRIVACY_VERSION=2026-12-01
 SYNC_ENABLED=false
 VK_CLIENT_ID=<id VK ID-приложения>
 VK_CLIENT_SECRET=<секрет VK ID-приложения>
+VK_SERVICE_KEY=<сервисный ключ доступа VK ID-приложения>
 VK_REDIRECT_URI=https://app.example/api/admin/vk/oauth/callback
 IMAGE_TAG=dev
 ```
 
-Для подключения сообществ VK через «Войти через VK ID» создайте VK ID-приложение
-(`dev.vk.com`) с redirect URI `https://<APP_DOMAIN>/api/admin/vk/oauth/callback`
-и правами `wall, photos, groups`. После заполнения `VK_CLIENT_ID`,
-`VK_CLIENT_SECRET`, `VK_REDIRECT_URI` перезапустите `api`/`worker`, откройте
-админку → «Сообщества VK» → «Войти через VK ID» и выберите сообщество.
+Для подключения сообществ VK через «Войти через VK ID» создайте **VK ID-приложение
+типа «Веб-сайт»** (не мини-приложение: для mini_app VK не принимает кастомный
+redirect URI) с доверенным redirect URI
+`https://<APP_DOMAIN>/api/admin/vk/oauth/callback` и доступом `wall photos groups`.
+OAuth идёт по VK ID OAuth 2.1 (`id.vk.ru/authorize` + PKCE, обмен кода и refresh
+токенов через `id.vk.ru/oauth2/auth`); для конфиденциальных приложений нужен
+`VK_SERVICE_KEY`. Access и refresh токены хранятся в `vk_groups` зашифрованными,
+access-токен автоматически обновляется воркером до истечения часа.
+После заполнения `VK_CLIENT_ID`, `VK_CLIENT_SECRET`, `VK_SERVICE_KEY`,
+`VK_REDIRECT_URI` перезапустите `api`/`worker`, откройте
+админку → «Кросспостинг MAX → VK» → «Войти через VK ID» и выберите сообщество.
 Для активации публикации MAX → VK задайте `PUBLISH_CHAT_ID`, `SYNC_ENABLED=true`
 и перезапустите сервисы.
 

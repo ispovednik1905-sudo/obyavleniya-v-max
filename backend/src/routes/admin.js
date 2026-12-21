@@ -1,6 +1,6 @@
 import { appErrors, fail } from '../errors.js';
 import { invalidateCategoriesCache } from './public.js';
-import { checkVkGroup } from '../sync-platforms.js';
+import { checkVkGroup, resolveVkCredentials } from '../sync-platforms.js';
 import { isVkOAuthConfigured, resolveVkRedirectUri } from '../vk-oauth.js';
 import { MAX_WEBHOOK_UPDATE_TYPES, listMaxSubscriptions, subscribeMaxWebhook } from '../max.js';
 import {
@@ -480,8 +480,8 @@ export function registerAdminRoutes(app, ctx) {
     if (!group) {
       return reply.code(404).send({ code: 'vk_group.not_found', message: 'Community not found' });
     }
-    const token = group.token_encrypted && secrets ? secrets.decrypt(group.token_encrypted) : null;
-    const effectiveToken = token || config.vkAccessToken;
+    const credentials = await resolveVkCredentials(pool, config, secrets, group.vk_group_id);
+    const effectiveToken = credentials.token || config.vkAccessToken || config.vkServiceKey;
     if (!effectiveToken) {
       return reply
         .code(400)

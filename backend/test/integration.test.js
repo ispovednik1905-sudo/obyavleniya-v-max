@@ -41,6 +41,7 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     UPLOADS_PER_HOUR: '100',
     VK_CLIENT_ID: '123',
     VK_CLIENT_SECRET: 'secret',
+    VK_SERVICE_KEY: 'test-service-key',
     VK_REDIRECT_URI: 'https://app.example/api/admin/vk/oauth/callback',
     MINI_APP_URL: 'https://app.example/',
     MAX_WEBHOOK_SECRET: 'test-max-webhook-secret',
@@ -479,9 +480,14 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
   await t.test('VK ID OAuth connects a community and creates a MAX-to-VK rule', async () => {
     globalThis.fetch = async (url) => {
       const target = String(url);
-      if (target.includes('oauth.vk.com/access_token')) {
+      if (target.includes('id.vk.ru/oauth2/auth')) {
         return new Response(
-          JSON.stringify({ access_token: 'vk-oauth-token', user_id: 777, expires_in: 0 }),
+          JSON.stringify({
+            access_token: 'vk-oauth-token',
+            refresh_token: 'vk-refresh-token',
+            user_id: 777,
+            expires_in: 3600,
+          }),
           { status: 200 }
         );
       }
@@ -513,13 +519,17 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
       });
       assert.equal(start.statusCode, 200);
       const authUrl = new URL(start.json().url);
+      assert.equal(authUrl.origin, 'https://id.vk.ru');
+      assert.equal(authUrl.pathname, '/authorize');
       assert.equal(authUrl.searchParams.get('client_id'), '123');
+      assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
+      assert.ok(authUrl.searchParams.get('code_challenge'));
       const state = authUrl.searchParams.get('state');
       assert.ok(state);
 
       const callback = await app.inject({
         method: 'GET',
-        url: `/api/admin/vk/oauth/callback?code=oauth-code&state=${state}`,
+        url: `/api/admin/vk/oauth/callback?code=oauth-code&state=${state}&device_id=device-123`,
       });
       assert.equal(callback.statusCode, 200);
       assert.match(callback.body, /VK OAuth Community/);
@@ -538,6 +548,9 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
       const group = await pool.query('SELECT * FROM vk_groups WHERE vk_group_id = 555111');
       assert.equal(group.rows.length, 1);
       assert.ok(group.rows[0].token_encrypted);
+      assert.ok(group.rows[0].refresh_token_encrypted);
+      assert.ok(group.rows[0].token_expires_at);
+      assert.equal(group.rows[0].device_id, 'device-123');
       const rule = await pool.query(
         "SELECT * FROM sync_rules WHERE max_chat_id = '777' AND vk_group_id = 555111"
       );
