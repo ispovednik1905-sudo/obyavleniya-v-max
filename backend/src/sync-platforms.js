@@ -60,10 +60,14 @@ export async function resolveVkCredentials(pool, config, secrets, groupId) {
     (row?.callback_secret_encrypted && secrets ? secrets.decrypt(row.callback_secret_encrypted) : null) ||
     config.vkCallbackSecret ||
     null;
+  const postToken =
+    (row?.post_token_encrypted && secrets ? secrets.decrypt(row.post_token_encrypted) : null) ||
+    token;
   return {
     row: row || null,
     enabled: row ? row.enabled : true,
     token,
+    postToken,
     callbackSecret,
     confirmationCode: row?.confirmation_code || config.vkConfirmationCode || null,
     name: row?.name || '',
@@ -170,7 +174,7 @@ export async function syncListingToVk(listingId, rule, ctx) {
       }),
       ...(attachments.length ? { attachments: attachments.join(',') } : {}),
     },
-    credentials.token,
+    credentials.postToken || credentials.token,
     { rateLimitKey: rule.vk_group_id }
   );
   const postId = String(post?.post_id || '');
@@ -259,7 +263,7 @@ export async function editVkPost(ctx, groupId, postId, message) {
   await ctx.vk.call(
     'wall.edit',
     { owner_id: -Number(groupId), post_id: postId, message },
-    credentials.token,
+    credentials.postToken || credentials.token,
     { rateLimitKey: groupId }
   );
 }
@@ -270,7 +274,7 @@ export async function deleteVkPost(ctx, groupId, postId) {
   await ctx.vk.call(
     'wall.delete',
     { owner_id: -Number(groupId), post_id: postId },
-    credentials.token,
+    credentials.postToken || credentials.token,
     { rateLimitKey: groupId }
   );
 }

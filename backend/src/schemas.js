@@ -190,6 +190,7 @@ export const vkGroupBodySchema = {
     vkGroupId: { type: 'integer', minimum: 1 },
     name: { type: 'string', maxLength: 200 },
     token: { type: 'string', maxLength: 2000 },
+    postToken: { type: 'string', maxLength: 2000 },
     callbackSecret: { type: 'string', maxLength: 200 },
     confirmationCode: { type: 'string', maxLength: 200 },
     enabled: { type: 'boolean' },
@@ -203,6 +204,7 @@ export const vkGroupPatchSchema = {
   properties: {
     name: { type: 'string', maxLength: 200 },
     token: { type: 'string', maxLength: 2000 },
+    postToken: { type: 'string', maxLength: 2000 },
     callbackSecret: { type: 'string', maxLength: 200 },
     confirmationCode: { type: 'string', maxLength: 200 },
     enabled: { type: 'boolean' },
