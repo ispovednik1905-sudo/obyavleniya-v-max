@@ -148,7 +148,7 @@ test('listVkAdminCommunities requests administered groups and maps them', async 
     );
   };
   const communities = await listVkAdminCommunities(config, 'vk-token', fetchImpl);
-  assert.equal(requestBody.get('filter'), 'admin');
+  assert.equal(requestBody.get('filter'), 'editor');
   assert.equal(requestBody.get('access_token'), 'vk-token');
   assert.deepEqual(communities, [
     { id: 555, name: 'Красноярск', photo: 'https://vk.example/p.jpg', members: 10 },
