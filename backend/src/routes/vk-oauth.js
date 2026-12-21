@@ -3,6 +3,7 @@ import { appErrors, fail } from '../errors.js';
 import { backendMessages } from '../i18n/ru.js';
 import {
   buildVkAuthorizeUrl,
+  createPkcePair,
   escapeHtml,
   exchangeVkCode,
   isVkOAuthConfigured,
@@ -127,16 +128,20 @@ export function registerVkOAuthRoutes(app, ctx) {
       throw fail('vk.oauth_not_configured', 503, 'VK OAuth is not configured');
     }
     const state = crypto.randomBytes(24).toString('hex');
+    const pkce = createPkcePair();
     await pool.query(
-      `INSERT INTO vk_oauth_states (state, admin_user_id, redirect_uri, expires_at)
-       VALUES ($1, $2, $3, NOW() + INTERVAL '15 minutes')`,
-      [state, authInfo.maxUserId || 'admin-token', resolveVkRedirectUri(config)]
+      `INSERT INTO vk_oauth_states (state, admin_user_id, redirect_uri, code_verifier, expires_at)
+       VALUES ($1, $2, $3, $4, NOW() + INTERVAL '15 minutes')`,
+      [state, authInfo.maxUserId || 'admin-token', resolveVkRedirectUri(config), pkce.verifier]
     );
-    return { url: buildVkAuthorizeUrl(config, state) };
+    return {
+      url: buildVkAuthorizeUrl(config, { state, codeChallenge: pkce.challenge }),
+    };
   });
 
   app.get('/api/admin/vk/oauth/callback', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
+    reply.header('Referrer-Policy', 'no-referrer');
     const errorPage = (message) =>
       reply
         .code(400)
@@ -160,13 +165,19 @@ export function registerVkOAuthRoutes(app, ctx) {
       [state]
     );
     const row = stateResult.rows[0];
-    if (!row) return errorPage(MESSAGES.invalidState);
+    if (!row || !row.code_verifier) return errorPage(MESSAGES.invalidState);
     const code = String(query.code || '');
-    if (!code) return errorPage(MESSAGES.exchangeFailed);
+    const deviceId = String(query.device_id || '');
+    if (!code || !deviceId) return errorPage(MESSAGES.exchangeFailed);
 
     let tokenResult;
     try {
-      tokenResult = await exchangeVkCode(config, code);
+      tokenResult = await exchangeVkCode(config, {
+        code,
+        codeVerifier: row.code_verifier,
+        deviceId,
+        state,
+      });
     } catch (error) {
       return errorPage(`${MESSAGES.exchangeFailed} ${error.message}`);
     }
@@ -194,12 +205,24 @@ export function registerVkOAuthRoutes(app, ctx) {
     }
 
     const tokenEncrypted = secrets.encrypt(tokenResult.accessToken);
+    const refreshEncrypted = tokenResult.refreshToken
+      ? secrets.encrypt(tokenResult.refreshToken)
+      : null;
     await pool.query(
       `UPDATE vk_oauth_states
-       SET token_encrypted = $2, vk_user_id = $3, communities = $4::jsonb,
+       SET token_encrypted = $2, refresh_token_encrypted = $3, vk_user_id = $4,
+           communities = $5::jsonb, device_id = $6, token_expires_at = $7,
            expires_at = NOW() + INTERVAL '15 minutes'
        WHERE state = $1`,
-      [state, tokenEncrypted, tokenResult.userId, JSON.stringify(communities)]
+      [
+        state,
+        tokenEncrypted,
+        refreshEncrypted,
+        tokenResult.userId,
+        JSON.stringify(communities),
+        deviceId,
+        tokenResult.expiresAt,
+      ]
     );
     return reply
       .type('text/html; charset=utf-8')
@@ -243,16 +266,29 @@ export function registerVkOAuthRoutes(app, ctx) {
       try {
         await client.query('BEGIN');
         const groupResult = await client.query(
-          `INSERT INTO vk_groups (vk_group_id, name, token_encrypted, key_version, enabled)
-           VALUES ($1, $2, $3, $4, TRUE)
+          `INSERT INTO vk_groups
+             (vk_group_id, name, token_encrypted, refresh_token_encrypted,
+              token_expires_at, device_id, key_version, enabled)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
            ON CONFLICT (vk_group_id) DO UPDATE
              SET name = EXCLUDED.name,
                  token_encrypted = EXCLUDED.token_encrypted,
+                 refresh_token_encrypted = EXCLUDED.refresh_token_encrypted,
+                 token_expires_at = EXCLUDED.token_expires_at,
+                 device_id = EXCLUDED.device_id,
                  key_version = EXCLUDED.key_version,
                  enabled = TRUE,
                  updated_at = NOW()
            RETURNING *`,
-          [vkGroupId, community.name, row.token_encrypted, secrets.keyVersion]
+          [
+            vkGroupId,
+            community.name,
+            row.token_encrypted,
+            row.refresh_token_encrypted || null,
+            row.token_expires_at || null,
+            row.device_id || null,
+            secrets.keyVersion,
+          ]
         );
         groupRow = groupResult.rows[0];
 
@@ -271,7 +307,8 @@ export function registerVkOAuthRoutes(app, ctx) {
 
         await client.query(
           `UPDATE vk_oauth_states
-           SET used_at = NOW(), token_encrypted = NULL, communities = NULL
+           SET used_at = NOW(), token_encrypted = NULL, refresh_token_encrypted = NULL,
+               communities = NULL
            WHERE state = $1`,
           [state]
         );

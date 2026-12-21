@@ -1,6 +1,8 @@
-const VK_AUTHORIZE_URL = 'https://oauth.vk.com/authorize';
-const VK_TOKEN_URL = 'https://oauth.vk.com/access_token';
-const VK_OAUTH_SCOPE = 'wall,photos,groups';
+import crypto from 'node:crypto';
+
+const VK_ID_AUTHORIZE_URL = 'https://id.vk.ru/authorize';
+const VK_ID_TOKEN_URL = 'https://id.vk.ru/oauth2/auth';
+const VK_OAUTH_SCOPE = 'wall photos groups';
 
 export function resolveVkRedirectUri(config) {
   if (config.vkRedirectUri) return config.vkRedirectUri;
@@ -9,47 +11,96 @@ export function resolveVkRedirectUri(config) {
 }
 
 export function isVkOAuthConfigured(config) {
-  return Boolean(config.vkClientId && config.vkClientSecret && resolveVkRedirectUri(config));
+  return Boolean(config.vkClientId && resolveVkRedirectUri(config));
 }
 
-export function buildVkAuthorizeUrl(config, state) {
-  const url = new URL(VK_AUTHORIZE_URL);
+export function createPkcePair() {
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
+export function buildVkAuthorizeUrl(config, { state, codeChallenge }) {
+  const url = new URL(VK_ID_AUTHORIZE_URL);
+  url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', config.vkClientId);
   url.searchParams.set('redirect_uri', resolveVkRedirectUri(config));
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', VK_OAUTH_SCOPE);
   url.searchParams.set('state', state);
-  url.searchParams.set('display', 'page');
-  url.searchParams.set('v', config.vkApiVersion || '5.199');
+  url.searchParams.set('code_challenge', codeChallenge);
+  url.searchParams.set('code_challenge_method', 'S256');
+  url.searchParams.set('scope', VK_OAUTH_SCOPE);
+  url.searchParams.set('scheme', 'light');
   return url.toString();
 }
 
-export async function exchangeVkCode(config, code, fetchImpl = fetch) {
+function parseTokenResponse(data, fallbackRefreshToken = '') {
+  const expiresIn = Number(data?.expires_in) > 0 ? Number(data.expires_in) : 3600;
+  return {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token || fallbackRefreshToken || '',
+    userId: data.user_id === undefined || data.user_id === null ? '' : String(data.user_id),
+    expiresIn,
+    expiresAt: new Date(Date.now() + expiresIn * 1000),
+  };
+}
+
+export async function exchangeVkCode(
+  config,
+  { code, codeVerifier, deviceId, state },
+  fetchImpl = fetch
+) {
   const body = new URLSearchParams({
-    client_id: config.vkClientId,
-    client_secret: config.vkClientSecret,
+    grant_type: 'authorization_code',
+    code_verifier: codeVerifier,
     redirect_uri: resolveVkRedirectUri(config),
     code,
+    client_id: config.vkClientId,
+    device_id: deviceId,
+    state: state || '',
   });
-  const response = await fetchImpl(VK_TOKEN_URL, {
+  if (config.vkServiceKey) body.set('service_token', config.vkServiceKey);
+  const response = await fetchImpl(VK_ID_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
   });
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.access_token) {
+  if (!response.ok || data?.error || !data?.access_token) {
     const error = new Error(
-      data?.error_description || data?.error || `VK OAuth exchange failed: ${response.status}`
+      data?.error_description || data?.error || `VK ID token exchange failed: ${response.status}`
     );
     error.status = response.status;
     error.vkError = data?.error;
     throw error;
   }
-  return {
-    accessToken: data.access_token,
-    userId: data.user_id === undefined ? '' : String(data.user_id),
-    expiresIn: Number(data.expires_in) || 0,
-  };
+  return parseTokenResponse(data);
+}
+
+export async function refreshVkIdToken(config, { refreshToken, deviceId }, fetchImpl = fetch) {
+  if (!refreshToken) throw new Error('Refresh token is required');
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+    client_id: config.vkClientId,
+    device_id: deviceId || '',
+    state: crypto.randomBytes(24).toString('hex'),
+  });
+  if (config.vkServiceKey) body.set('service_token', config.vkServiceKey);
+  const response = await fetchImpl(VK_ID_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data?.error || !data?.access_token) {
+    const error = new Error(
+      data?.error_description || data?.error || `VK ID token refresh failed: ${response.status}`
+    );
+    error.status = response.status;
+    error.vkError = data?.error;
+    throw error;
+  }
+  return parseTokenResponse(data, refreshToken);
 }
 
 export async function listVkAdminCommunities(config, accessToken, fetchImpl = fetch) {

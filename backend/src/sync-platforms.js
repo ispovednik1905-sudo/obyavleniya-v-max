@@ -4,6 +4,7 @@ import { uploadImage, publishMaxMessage } from './max.js';
 import { backendMessages } from './i18n/ru.js';
 import { loadListingMedia, mimeToExtension } from './listing-media.js';
 import { VK_IMAGE_BYTES_LIMIT } from './vk.js';
+import { refreshVkIdToken } from './vk-oauth.js';
 
 export function matchesHashtag(text, hashtag) {
   const escaped = hashtag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -19,10 +20,42 @@ export function safeError(error) {
 export async function resolveVkCredentials(pool, config, secrets, groupId) {
   const result = await pool.query('SELECT * FROM vk_groups WHERE vk_group_id = $1', [groupId]);
   const row = result.rows[0];
-  const token =
+  let token =
     (row?.token_encrypted && secrets ? secrets.decrypt(row.token_encrypted) : null) ||
     config.vkAccessToken ||
     null;
+  const refreshToken =
+    row?.refresh_token_encrypted && secrets ? secrets.decrypt(row.refresh_token_encrypted) : null;
+  const tokenExpiresAt = row?.token_expires_at ? new Date(row.token_expires_at).getTime() : NaN;
+  if (
+    row &&
+    secrets &&
+    refreshToken &&
+    Number.isFinite(tokenExpiresAt) &&
+    tokenExpiresAt - Date.now() < 5 * 60_000
+  ) {
+    try {
+      const refreshed = await refreshVkIdToken(config, {
+        refreshToken,
+        deviceId: row.device_id || '',
+      });
+      token = refreshed.accessToken;
+      await pool.query(
+        `UPDATE vk_groups
+         SET token_encrypted = $2, refresh_token_encrypted = $3, token_expires_at = $4,
+             updated_at = NOW()
+         WHERE vk_group_id = $1`,
+        [
+          groupId,
+          secrets.encrypt(refreshed.accessToken),
+          secrets.encrypt(refreshed.refreshToken || refreshToken),
+          refreshed.expiresAt,
+        ]
+      );
+    } catch {
+      // Keep the current access token; callers will report the actual VK error.
+    }
+  }
   const callbackSecret =
     (row?.callback_secret_encrypted && secrets ? secrets.decrypt(row.callback_secret_encrypted) : null) ||
     config.vkCallbackSecret ||

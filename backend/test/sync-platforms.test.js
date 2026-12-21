@@ -77,6 +77,70 @@ test('community credentials prefer encrypted database values over env fallback',
   assert.equal(credentials.confirmationCode, 'db-code');
 });
 
+test('resolveVkCredentials refreshes an expiring VK ID access token', async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (/SELECT \* FROM vk_groups/.test(sql)) {
+        return {
+          rows: [
+            {
+              vk_group_id: '123',
+              enabled: true,
+              name: 'Community',
+              token_encrypted: 'enc-old-token',
+              refresh_token_encrypted: 'enc-refresh',
+              token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+              device_id: 'device-1',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+  const secrets = {
+    decrypt: (value) => ({ 'enc-old-token': 'old-token', 'enc-refresh': 'refresh-1' })[value] || null,
+    encrypt: (value) => `enc:${value}`,
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), 'https://id.vk.ru/oauth2/auth');
+    const body = new URLSearchParams(options.body);
+    assert.equal(body.get('grant_type'), 'refresh_token');
+    assert.equal(body.get('refresh_token'), 'refresh-1');
+    assert.equal(body.get('device_id'), 'device-1');
+    return new Response(
+      JSON.stringify({
+        access_token: 'new-token',
+        refresh_token: 'refresh-2',
+        expires_in: 3600,
+      }),
+      { status: 200 }
+    );
+  };
+  try {
+    const creds = await resolveVkCredentials(
+      pool,
+      { vkClientId: '123', vkServiceKey: 'svc' },
+      secrets,
+      123
+    );
+    assert.equal(creds.token, 'new-token');
+    assert.ok(
+      calls.some(
+        (call) =>
+          /UPDATE vk_groups/.test(call.sql) &&
+          call.params[0] === 123 &&
+          call.params[2] === 'enc:refresh-2'
+      )
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('MAX-to-VK retry reuses an existing synced post instead of publishing twice', async () => {
   let queries = 0;
   const pool = {
