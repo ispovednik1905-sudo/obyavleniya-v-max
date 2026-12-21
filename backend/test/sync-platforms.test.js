@@ -77,6 +77,30 @@ test('community credentials prefer encrypted database values over env fallback',
   assert.equal(credentials.confirmationCode, 'db-code');
 });
 
+test('resolveVkCredentials prefers a dedicated VK posting token', async () => {
+  const pool = {
+    async query() {
+      return {
+        rows: [
+          {
+            vk_group_id: '123',
+            enabled: true,
+            name: 'Community',
+            token_encrypted: 'enc-token',
+            post_token_encrypted: 'enc-post-token',
+          },
+        ],
+      };
+    },
+  };
+  const secrets = {
+    decrypt: (value) => ({ 'enc-token': 'user-token', 'enc-post-token': 'post-token' })[value] || null,
+  };
+  const credentials = await resolveVkCredentials(pool, {}, secrets, 123);
+  assert.equal(credentials.token, 'user-token');
+  assert.equal(credentials.postToken, 'post-token');
+});
+
 test('resolveVkCredentials refreshes an expiring VK ID access token', async () => {
   const calls = [];
   const pool = {

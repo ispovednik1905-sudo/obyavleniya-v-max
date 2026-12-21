@@ -101,6 +101,7 @@ export type VkGroup = {
   name: string;
   enabled: boolean;
   hasToken: boolean;
+  hasPostToken?: boolean;
   hasSecret: boolean;
   rulesCount: number;
   confirmationCode: string;

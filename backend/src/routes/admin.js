@@ -77,6 +77,7 @@ function vkGroupResponse(row) {
     name: row.name,
     enabled: row.enabled,
     hasToken: Boolean(row.token_encrypted),
+    hasPostToken: Boolean(row.post_token_encrypted),
     hasSecret: Boolean(row.callback_secret_encrypted),
     rulesCount: Number(row.rules_count || 0),
     confirmationCode: row.confirmation_code || '',
@@ -371,7 +372,7 @@ export function registerAdminRoutes(app, ctx) {
   app.post('/api/admin/vk-groups', { schema: { body: vkGroupBodySchema } }, async (request, reply) => {
     const authInfo = await admin(request);
     const body = request.body;
-    if ((body.token || body.callbackSecret) && !secrets) {
+    if ((body.token || body.postToken || body.callbackSecret) && !secrets) {
       throw appErrors.serviceUnavailable('SECRETS_KEY is not configured');
     }
     let name = body.name || '';
@@ -385,13 +386,14 @@ export function registerAdminRoutes(app, ctx) {
     }
     try {
       const result = await pool.query(
-        `INSERT INTO vk_groups (vk_group_id, name, token_encrypted, callback_secret_encrypted,
-                                confirmation_code, key_version, enabled)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        `INSERT INTO vk_groups (vk_group_id, name, token_encrypted, post_token_encrypted,
+                                callback_secret_encrypted, confirmation_code, key_version, enabled)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
         [
           body.vkGroupId,
           name,
           body.token ? secrets.encrypt(body.token) : null,
+          body.postToken ? secrets.encrypt(body.postToken) : null,
           body.callbackSecret ? secrets.encrypt(body.callbackSecret) : null,
           body.confirmationCode || null,
           secrets?.keyVersion || 1,
@@ -414,7 +416,7 @@ export function registerAdminRoutes(app, ctx) {
     async (request, reply) => {
       const authInfo = await admin(request);
       const body = request.body;
-      if ((body.token || body.callbackSecret) && !secrets) {
+      if ((body.token || body.postToken || body.callbackSecret) && !secrets) {
         throw appErrors.serviceUnavailable('SECRETS_KEY is not configured');
       }
       const fields = [];
@@ -426,6 +428,10 @@ export function registerAdminRoutes(app, ctx) {
       if (body.name !== undefined) add('name', body.name);
       if (body.token !== undefined) {
         add('token_encrypted', body.token ? secrets.encrypt(body.token) : null);
+        add('key_version', secrets?.keyVersion || 1);
+      }
+      if (body.postToken !== undefined) {
+        add('post_token_encrypted', body.postToken ? secrets.encrypt(body.postToken) : null);
         add('key_version', secrets?.keyVersion || 1);
       }
       if (body.callbackSecret !== undefined) {
