@@ -107,7 +107,7 @@ export async function listVkAdminCommunities(config, accessToken, fetchImpl = fe
   const body = new URLSearchParams({
     access_token: accessToken,
     v: config.vkApiVersion || '5.199',
-    filter: 'admin',
+    filter: 'editor',
     extended: '1',
     fields: 'photo_200,members_count',
     count: '1000',
