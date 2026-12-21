@@ -129,6 +129,7 @@ export function loadConfig(env = process.env) {
     vkClientId: optional(env, 'VK_CLIENT_ID'),
     vkClientSecret: optional(env, 'VK_CLIENT_SECRET'),
     vkRedirectUri: optional(env, 'VK_REDIRECT_URI'),
+    vkOAuthLoginEnabled: parseBool(env.VK_OAUTH_LOGIN_ENABLED, true),
     imageTag: optional(env, 'IMAGE_TAG', 'dev'),
     quotas: {
       listingsPerDay: parseInteger(env, 'LISTINGS_PER_DAY', { min: 1, max: 1000, fallback: 20 }),
