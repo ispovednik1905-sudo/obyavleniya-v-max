@@ -23,7 +23,9 @@ test('VK authorize URL includes client, redirect, scope and state', () => {
   assert.equal(url.searchParams.get('response_type'), 'code');
   assert.equal(url.searchParams.get('state'), 'state-1');
   assert.match(url.searchParams.get('scope'), /wall/);
-  assert.match(url.searchParams.get('scope'), /offline/);
+  assert.match(url.searchParams.get('scope'), /photos/);
+  assert.match(url.searchParams.get('scope'), /groups/);
+  assert.doesNotMatch(url.searchParams.get('scope'), /offline/);
 });
 
 test('explicit VK_REDIRECT_URI overrides the derived URL', () => {

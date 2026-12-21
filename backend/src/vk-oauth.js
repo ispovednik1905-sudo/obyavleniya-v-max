@@ -1,6 +1,6 @@
 const VK_AUTHORIZE_URL = 'https://oauth.vk.com/authorize';
 const VK_TOKEN_URL = 'https://oauth.vk.com/access_token';
-const VK_OAUTH_SCOPE = 'wall,photos,groups,offline';
+const VK_OAUTH_SCOPE = 'wall,photos,groups';
 
 export function resolveVkRedirectUri(config) {
   if (config.vkRedirectUri) return config.vkRedirectUri;

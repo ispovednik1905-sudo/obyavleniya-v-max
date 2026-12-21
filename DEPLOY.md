@@ -112,7 +112,7 @@ IMAGE_TAG=dev
 
 Для подключения сообществ VK через «Войти через VK ID» создайте VK ID-приложение
 (`dev.vk.com`) с redirect URI `https://<APP_DOMAIN>/api/admin/vk/oauth/callback`
-и правами `wall, photos, groups, offline`. После заполнения `VK_CLIENT_ID`,
+и правами `wall, photos, groups`. После заполнения `VK_CLIENT_ID`,
 `VK_CLIENT_SECRET`, `VK_REDIRECT_URI` перезапустите `api`/`worker`, откройте
 админку → «Сообщества VK» → «Войти через VK ID» и выберите сообщество.
 Для активации публикации MAX → VK задайте `PUBLISH_CHAT_ID`, `SYNC_ENABLED=true`
