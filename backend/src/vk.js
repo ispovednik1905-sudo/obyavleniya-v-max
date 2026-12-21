@@ -41,39 +41,73 @@ export function createVkClient({
     return result.response;
   }
 
-  async function uploadWallPhoto(buffer, mimeType, filename, groupId, token) {
-    const server = await call('photos.getWallUploadServer', { group_id: groupId }, token, {
-      rateLimitKey: groupId,
-    });
-    if (!server?.upload_url) throw new Error('VK returned no wall photo upload URL');
+  async function uploadWallPhoto(
+    buffer,
+    mimeType,
+    filename,
+    groupId,
+    token,
+    options = {}
+  ) {
+    const { attempts = 4, retryDelayMs = 800 } = options;
+    let lastError;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const server = await call('photos.getWallUploadServer', { group_id: groupId }, token, {
+          rateLimitKey: groupId,
+        });
+        if (!server?.upload_url) throw new Error('VK returned no wall photo upload URL');
 
-    const form = new FormData();
-    form.append('photo', new Blob([buffer], { type: mimeType }), filename);
-    const uploadedResponse = await fetchImpl(server.upload_url, { method: 'POST', body: form });
-    if (!uploadedResponse.ok) {
-      const error = new Error(`VK photo upload failed: ${uploadedResponse.status}`);
-      error.status = uploadedResponse.status;
-      throw error;
-    }
-    const uploaded = await uploadedResponse.json();
-    if (!uploaded.server || !uploaded.photo || !uploaded.hash) {
-      throw new Error('VK photo upload returned incomplete data');
-    }
+        const form = new FormData();
+        form.append('photo', new Blob([buffer], { type: mimeType }), filename);
+        const uploadedResponse = await fetchImpl(server.upload_url, {
+          method: 'POST',
+          body: form,
+        });
+        if (!uploadedResponse.ok) {
+          const error = new Error(`VK photo upload failed: ${uploadedResponse.status}`);
+          error.status = uploadedResponse.status;
+          error.uploadRetryable =
+            uploadedResponse.status === 405 ||
+            uploadedResponse.status === 429 ||
+            uploadedResponse.status >= 500;
+          throw error;
+        }
+        const uploaded = await uploadedResponse.json().catch(() => ({}));
+        if (!uploaded.server || !uploaded.photo || !uploaded.hash) {
+          const error = new Error('VK photo upload returned incomplete data');
+          error.uploadRetryable = true;
+          throw error;
+        }
 
-    const saved = await call(
-      'photos.saveWallPhoto',
-      {
-        group_id: groupId,
-        server: uploaded.server,
-        photo: uploaded.photo,
-        hash: uploaded.hash,
-      },
-      token,
-      { rateLimitKey: groupId }
-    );
-    const photo = saved?.[0];
-    if (!photo?.owner_id || !photo?.id) throw new Error('VK did not save uploaded wall photo');
-    return `photo${photo.owner_id}_${photo.id}`;
+        const saved = await call(
+          'photos.saveWallPhoto',
+          {
+            group_id: groupId,
+            server: uploaded.server,
+            photo: uploaded.photo,
+            hash: uploaded.hash,
+          },
+          token,
+          { rateLimitKey: groupId }
+        );
+        const photo = saved?.[0];
+        if (!photo?.owner_id || !photo?.id) throw new Error('VK did not save uploaded wall photo');
+        return `photo${photo.owner_id}_${photo.id}`;
+      } catch (error) {
+        lastError = error;
+        const status = Number(error?.status) || 0;
+        const retryable =
+          error?.uploadRetryable === true ||
+          status === 0 ||
+          status === 405 ||
+          status === 429 ||
+          status >= 500;
+        if (attempt >= attempts || !retryable) throw error;
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+      }
+    }
+    throw lastError || new Error('VK wall photo upload failed');
   }
 
   function isAllowedImageUrl(rawUrl) {
