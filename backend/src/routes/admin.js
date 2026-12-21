@@ -364,7 +364,8 @@ export function registerAdminRoutes(app, ctx) {
     );
     return {
       groups: result.rows.map(vkGroupResponse),
-      oauthConfigured: Boolean(isVkOAuthConfigured(config) && secrets),
+      oauthConfigured: Boolean(isVkOAuthConfigured(config) && secrets && config.vkOAuthLoginEnabled),
+      oauthLoginDisabled: !config.vkOAuthLoginEnabled,
       oauthRedirectUri: resolveVkRedirectUri(config),
     };
   });

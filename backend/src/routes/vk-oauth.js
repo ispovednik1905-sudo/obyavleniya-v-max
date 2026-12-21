@@ -120,7 +120,8 @@ for (const community of data.communities) {
 export function registerVkOAuthRoutes(app, ctx) {
   const { pool, config, auth, secrets } = ctx;
   const appUrl = config.miniAppUrl || '/';
-  const configured = () => isVkOAuthConfigured(config) && Boolean(secrets);
+  const configured = () =>
+    isVkOAuthConfigured(config) && Boolean(secrets) && config.vkOAuthLoginEnabled;
 
   app.post('/api/admin/vk/oauth/start', async (request) => {
     const authInfo = await auth.requireRole(request, ['admin']);

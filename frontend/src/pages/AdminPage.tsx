@@ -119,6 +119,7 @@ export default function AdminPage() {
 
   const [vkGroups, setVkGroups] = useState<VkGroup[]>([]);
   const [vkOauthConfigured, setVkOauthConfigured] = useState(false);
+  const [vkOauthLoginDisabled, setVkOauthLoginDisabled] = useState(false);
   const [vkOauthRedirectUri, setVkOauthRedirectUri] = useState('');
   const [maxChats, setMaxChats] = useState<MaxChat[]>([]);
   const [publishChatId, setPublishChatId] = useState('');
@@ -209,6 +210,7 @@ export default function AdminPage() {
           api<{
             groups: VkGroup[];
             oauthConfigured: boolean;
+            oauthLoginDisabled?: boolean;
             oauthRedirectUri: string;
           }>('/admin/vk-groups'),
           api<{
@@ -222,6 +224,7 @@ export default function AdminPage() {
         if (!cancelled) {
           setVkGroups(response.groups);
           setVkOauthConfigured(Boolean(response.oauthConfigured));
+          setVkOauthLoginDisabled(Boolean(response.oauthLoginDisabled));
           setVkOauthRedirectUri(response.oauthRedirectUri || '');
           setMaxChats(maxChatsResponse.chats || []);
           setPublishChatId(maxChatsResponse.publishChatId || '');
@@ -898,7 +901,11 @@ export default function AdminPage() {
                   </button>
                 </div>
                 {publishChatId ? null : <p className="muted">{t('vk.needMaxChat')}</p>}
-                {!vkOauthConfigured ? <p className="muted">{t('vk.oauthNotConfigured')}</p> : null}
+                {vkOauthLoginDisabled ? (
+                  <p className="muted">{t('vk.oauthDisabled')}</p>
+                ) : !vkOauthConfigured ? (
+                  <p className="muted">{t('vk.oauthNotConfigured')}</p>
+                ) : null}
                 {vkOauthRedirectUri ? (
                   <p className="muted">{t('vk.oauthRedirectUri', { uri: vkOauthRedirectUri })}</p>
                 ) : null}
