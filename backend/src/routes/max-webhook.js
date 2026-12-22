@@ -1,10 +1,41 @@
 import { secureStringEqual } from '../auth.js';
 import { getMaxChat } from '../max.js';
 import { createSlidingWindowLimiter } from '../rate-limiter.js';
-import { normalizeMaxChatType, recordMaxChat } from '../settings.js';
+import { enqueueMaxChannelToVk } from '../queue.js';
+import { getEffectivePublishChatId, normalizeMaxChatType, recordMaxChat } from '../settings.js';
 
 const MAX_CHAT_ID_PATTERN = /^-?\d{1,30}$/;
 const DIALOG_ONLY_UPDATES = new Set(['bot_started', 'bot_stopped', 'dialog_removed']);
+
+export function extractMaxChannelPost(update) {
+  if (!update || update.update_type !== 'message_created') return null;
+  const message = update.message && typeof update.message === 'object' ? update.message : {};
+  const body = message.body && typeof message.body === 'object' ? message.body : {};
+  const mid = body.mid ? String(body.mid).trim() : '';
+  if (!mid) return null;
+  const rawChatId = message.recipient?.chat_id ?? update.chat_id;
+  if (rawChatId === undefined || rawChatId === null) return null;
+  const chatId = String(rawChatId).trim();
+  if (!MAX_CHAT_ID_PATTERN.test(chatId)) return null;
+  const text = typeof body.text === 'string' ? body.text : '';
+  const images = Array.isArray(body.attachments)
+    ? body.attachments
+        .filter(
+          (attachment) =>
+            attachment &&
+            attachment.type === 'image' &&
+            typeof attachment.payload?.url === 'string' &&
+            attachment.payload.url.startsWith('https://')
+        )
+        .slice(0, 10)
+        .map((attachment) => ({
+          url: attachment.payload.url,
+          photoId: attachment.payload.photo_id ?? null,
+        }))
+    : [];
+  if (!text.trim() && !images.length) return null;
+  return { chatId, mid, text, images };
+}
 
 export function extractMaxUpdateChat(update) {
   if (!update || typeof update !== 'object') return null;
@@ -57,7 +88,8 @@ export function registerMaxWebhookRoutes(app, ctx) {
       return reply.code(403).send({ code: 'webhook.forbidden', message: 'Forbidden' });
     }
 
-    const chat = extractMaxUpdateChat(request.body || {});
+    const update = request.body || {};
+    const chat = extractMaxUpdateChat(update);
     if (chat) {
       await recordMaxChat(pool, chat);
       if (!chat.title && chat.type !== 'dialog' && config.botToken) {
@@ -69,6 +101,26 @@ export function registerMaxWebhookRoutes(app, ctx) {
             title: info.title,
             updateType: chat.updateType,
           }).catch(() => {});
+        }
+      }
+    }
+
+    const channelPost = extractMaxChannelPost(update);
+    if (channelPost && ctx.queue) {
+      const publishChatId = await getEffectivePublishChatId(pool, config);
+      if (publishChatId && channelPost.chatId === String(publishChatId)) {
+        const knownListing = await pool.query(
+          'SELECT 1 FROM listings WHERE max_message_id = $1 LIMIT 1',
+          [channelPost.mid]
+        );
+        const vkOrigin = await pool.query(
+          `SELECT 1 FROM synced_messages
+           WHERE source_platform = 'vk' AND target_platform = 'max' AND target_message_id = $1
+           LIMIT 1`,
+          [channelPost.mid]
+        );
+        if (!knownListing.rows.length && !vkOrigin.rows.length) {
+          await enqueueMaxChannelToVk(ctx.queue, channelPost);
         }
       }
     }

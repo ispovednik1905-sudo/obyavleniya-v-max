@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import sharp from 'sharp';
 import { publishListingJob } from './publish.js';
 import {
   deleteVkPost,
   editVkPost,
+  resolveVkCredentials,
   safeError,
   sendSyncAlert,
   syncListingToVk,
@@ -324,6 +326,140 @@ async function handleDeleteListing(job, ctx) {
   return { ok: true };
 }
 
+const MAX_IMAGE_BYTES_LIMIT = 10 * 1024 * 1024;
+
+async function fetchMaxImage(url) {
+  if (typeof url !== 'string' || !url.startsWith('https://')) {
+    throw new Error('MAX image URL must use HTTPS');
+  }
+  const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`MAX image download failed: ${response.status}`);
+  const contentType = (response.headers.get('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const length = Number(response.headers.get('content-length') || 0);
+  if (length > MAX_IMAGE_BYTES_LIMIT) throw new Error('MAX image exceeds 10 MB limit');
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length) throw new Error('MAX image is empty');
+  if (buffer.length > MAX_IMAGE_BYTES_LIMIT) throw new Error('MAX image exceeds 10 MB limit');
+  if (contentType === 'image/jpeg' || contentType === 'image/png') {
+    return {
+      buffer,
+      mimeType: contentType,
+      filename: contentType === 'image/png' ? 'photo.png' : 'photo.jpg',
+    };
+  }
+  const converted = await sharp(buffer)
+    .rotate()
+    .resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 90 })
+    .toBuffer();
+  return { buffer: converted, mimeType: 'image/jpeg', filename: 'photo.jpg' };
+}
+
+async function handleMaxChannelToVk(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const chatId = String(job.data?.chatId || '');
+  const mid = String(job.data?.mid || '');
+  const text = String(job.data?.text || '').slice(0, 4000);
+  const rawImages = Array.isArray(job.data?.images) ? job.data.images.slice(0, 10) : [];
+  if (!chatId || !mid) return { skipped: 'invalid_data' };
+
+  const rules = await pool.query(
+    `SELECT r.* FROM sync_rules r
+     LEFT JOIN vk_groups g ON g.vk_group_id = r.vk_group_id
+     WHERE r.max_chat_id = $1 AND r.enabled = TRUE
+       AND r.direction IN ('max_to_vk', 'both')
+       AND COALESCE(g.enabled, TRUE)`,
+    [chatId]
+  );
+  if (!rules.rows.length) return { skipped: 'no_rules' };
+
+  const images = [];
+  for (const item of rawImages) {
+    try {
+      images.push(await fetchMaxImage(item?.url));
+    } catch (error) {
+      await recordSyncLog(pool, {
+        sourcePlatform: 'max',
+        sourceId: mid,
+        targetPlatform: 'vk',
+        status: 'error',
+        errorMessage: `channel image: ${safeError(error)}`,
+      }).catch(() => {});
+    }
+  }
+
+  let posted = 0;
+  for (const rule of rules.rows) {
+    const prior = await pool.query(
+      `SELECT target_message_id FROM synced_messages
+       WHERE source_platform = 'max' AND source_message_id = $1
+         AND source_chat_id = $2 AND target_platform = 'vk' AND target_chat_id = $3`,
+      [mid, chatId, String(rule.vk_group_id)]
+    );
+    if (prior.rows.length) continue;
+    try {
+      const credentials = await resolveVkCredentials(pool, config, secrets, rule.vk_group_id);
+      if (!credentials.token) throw new Error('VK user token is not configured');
+      if (!credentials.postToken) throw new Error('VK posting token is not configured');
+      const attachments = [];
+      for (const image of images) {
+        attachments.push(
+          await vk.uploadWallPhoto(
+            image.buffer,
+            image.mimeType,
+            image.filename,
+            rule.vk_group_id,
+            credentials.token
+          )
+        );
+      }
+      const post = await vk.call(
+        'wall.post',
+        {
+          owner_id: -Number(rule.vk_group_id),
+          from_group: 1,
+          message: text || '.',
+          ...(attachments.length ? { attachments: attachments.join(',') } : {}),
+        },
+        credentials.postToken,
+        { rateLimitKey: rule.vk_group_id }
+      );
+      const postId = String(post?.post_id || '');
+      if (!postId) throw new Error('VK wall.post returned no post_id');
+      await pool.query(
+        `INSERT INTO synced_messages
+          (source_platform, source_message_id, source_chat_id, target_platform, target_message_id, target_chat_id)
+         VALUES ('max', $1, $2, 'vk', $3, $4)
+         ON CONFLICT (source_platform, source_message_id, source_chat_id, target_platform, target_chat_id) DO NOTHING`,
+        [mid, chatId, postId, String(rule.vk_group_id)]
+      );
+      await recordSyncLog(pool, {
+        ruleId: rule.id,
+        sourcePlatform: 'max',
+        sourceId: mid,
+        targetPlatform: 'vk',
+        targetId: postId,
+        status: 'success',
+      });
+      posted += 1;
+    } catch (error) {
+      await recordSyncLog(pool, {
+        ruleId: rule.id,
+        sourcePlatform: 'max',
+        sourceId: mid,
+        targetPlatform: 'vk',
+        status: 'error',
+        errorMessage: safeError(error),
+      });
+      throw error;
+    }
+  }
+  return { posted, images: images.length };
+}
+
 async function cleanupMedia(ctx) {
   const { pool, config, storage } = ctx;
   await storage.ensureDirectories();
@@ -375,6 +511,7 @@ export function createJobHandlers(ctx) {
   return {
     [JOB_NAMES.publishListing]: (job) => publishListingJob({ listingId: job.data.listingId, ctx, job }),
     [JOB_NAMES.maxToVk]: (job) => handleMaxToVk(job, ctx),
+    [JOB_NAMES.maxChannelToVk]: (job) => handleMaxChannelToVk(job, ctx),
     [JOB_NAMES.vkToMax]: (job) => handleVkToMax(job, ctx),
     [JOB_NAMES.markSold]: (job) => handleMarkSold(job, ctx),
     [JOB_NAMES.hideListing]: (job) => handleHideListing(job, ctx),
