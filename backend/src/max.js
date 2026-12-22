@@ -15,6 +15,7 @@ export const MAX_WEBHOOK_UPDATE_TYPES = [
   'chat_title_changed',
   'bot_admin_permissions_changed',
   'message_chat_created',
+  'message_created',
 ];
 
 function parseInitDataChat(raw) {

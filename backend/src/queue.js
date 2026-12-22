@@ -6,6 +6,7 @@ export const QUEUE_NAME = 'obyavleniya-max';
 export const JOB_NAMES = {
   publishListing: 'publish_listing',
   maxToVk: 'max_to_vk',
+  maxChannelToVk: 'max_channel_to_vk',
   vkToMax: 'vk_to_max',
   markSold: 'mark_sold',
   hideListing: 'hide_listing',
@@ -66,6 +67,24 @@ export async function enqueueMaxToVk(queue, { listingId, ruleId }) {
   return queue.add(
     JOB_NAMES.maxToVk,
     { listingId: Number(listingId), ruleId: Number(ruleId) },
+    { jobId }
+  );
+}
+
+export async function enqueueMaxChannelToVk(queue, { chatId, mid, text, images = [] }) {
+  const safeMid = String(mid).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const jobId = `max-channel-${String(chatId).replace(/[^a-zA-Z0-9_-]/g, '_')}-${safeMid}`;
+  return queue.add(
+    JOB_NAMES.maxChannelToVk,
+    {
+      chatId: String(chatId),
+      mid: String(mid),
+      text: String(text || ''),
+      images: images.slice(0, 10).map((item) => ({
+        url: String(item.url || ''),
+        photoId: item.photoId ? String(item.photoId) : null,
+      })),
+    },
     { jobId }
   );
 }

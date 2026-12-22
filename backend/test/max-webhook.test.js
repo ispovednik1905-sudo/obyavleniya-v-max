@@ -5,7 +5,7 @@ import {
   listMaxSubscriptions,
   subscribeMaxWebhook,
 } from '../src/max.js';
-import { extractMaxUpdateChat } from '../src/routes/max-webhook.js';
+import { extractMaxChannelPost, extractMaxUpdateChat } from '../src/routes/max-webhook.js';
 
 test('bot_added update exposes channel chat id', () => {
   const chat = extractMaxUpdateChat({
@@ -60,6 +60,41 @@ test('updates without chat identifiers are ignored', () => {
   assert.equal(extractMaxUpdateChat({ update_type: 'bot_added', chat_id: 'abc' }), null);
 });
 
+test('message_created channel post extracts text and https images up to ten', () => {
+  const post = extractMaxChannelPost({
+    update_type: 'message_created',
+    message: {
+      recipient: { chat_id: -75951656555061, chat_type: 'channel' },
+      body: {
+        mid: 'mid.channel.1',
+        text: 'Тумба из магазина',
+        attachments: [
+          { type: 'image', payload: { url: 'https://cdn.example/1.jpg', photo_id: 1 } },
+          { type: 'inline_keyboard', payload: { buttons: [] } },
+          { type: 'image', payload: { url: 'http://insecure.example/2.jpg' } },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(post, {
+    chatId: '-75951656555061',
+    mid: 'mid.channel.1',
+    text: 'Тумба из магазина',
+    images: [{ url: 'https://cdn.example/1.jpg', photoId: 1 }],
+  });
+});
+
+test('non-channel updates are not treated as channel posts', () => {
+  assert.equal(extractMaxChannelPost({ update_type: 'bot_started' }), null);
+  assert.equal(
+    extractMaxChannelPost({
+      update_type: 'message_created',
+      message: { recipient: { user_id: 42, chat_type: 'dialog' }, body: { mid: 'mid.1', text: 'hi' } },
+    }),
+    null
+  );
+});
+
 test('MAX API helpers call expected endpoints and parse responses', async () => {
   const requests = [];
   const fetchImpl = async (url, options) => {
@@ -111,5 +146,5 @@ test('MAX API helpers call expected endpoints and parse responses', async () => 
   assert.equal(postBody.url, 'https://app.example/api/max/webhook');
   assert.equal(postBody.secret, 'secret-123');
   assert.ok(postBody.update_types.includes('bot_added'));
-  assert.ok(!postBody.update_types.includes('message_created'));
+  assert.ok(postBody.update_types.includes('message_created'));
 });

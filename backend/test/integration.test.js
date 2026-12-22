@@ -613,6 +613,55 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     assert.equal(goneRules.rows.length, 0);
   });
 
+  await t.test('MAX channel message_created is queued for VK mirroring', async () => {
+    const before = jobs.filter((job) => job.name === 'max_channel_to_vk').length;
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/max/webhook',
+      headers: { 'x-max-bot-api-secret': 'test-max-webhook-secret' },
+      payload: {
+        update_type: 'message_created',
+        message: {
+          recipient: { chat_id: 777, chat_type: 'channel' },
+          body: {
+            mid: 'mid.channel.42',
+            text: 'Пост из MAX-канала',
+            attachments: [
+              { type: 'image', payload: { url: 'https://cdn.example/1.jpg', photo_id: 11 } },
+            ],
+          },
+        },
+      },
+    });
+    assert.equal(response.statusCode, 200);
+    const created = jobs.filter((job) => job.name === 'max_channel_to_vk');
+    assert.equal(created.length, before + 1);
+    const job = created[created.length - 1];
+    assert.equal(job.data.chatId, '777');
+    assert.equal(job.data.mid, 'mid.channel.42');
+    assert.deepEqual(job.data.images, [{ url: 'https://cdn.example/1.jpg', photoId: '11' }]);
+
+    const ownListingMid = (
+      await pool.query("SELECT max_message_id FROM listings WHERE max_message_id IS NOT NULL LIMIT 1")
+    ).rows[0]?.max_message_id;
+    if (ownListingMid) {
+      const ignored = await app.inject({
+        method: 'POST',
+        url: '/api/max/webhook',
+        headers: { 'x-max-bot-api-secret': 'test-max-webhook-secret' },
+        payload: {
+          update_type: 'message_created',
+          message: {
+            recipient: { chat_id: 777, chat_type: 'channel' },
+            body: { mid: ownListingMid, text: 'Своё объявление' },
+          },
+        },
+      });
+      assert.equal(ignored.statusCode, 200);
+      assert.equal(jobs.filter((job) => job.name === 'max_channel_to_vk').length, before + 1);
+    }
+  });
+
   await t.test('MAX webhook and initData expose chats for publish channel selection', async () => {
     const wrongSecret = await app.inject({
       method: 'POST',
