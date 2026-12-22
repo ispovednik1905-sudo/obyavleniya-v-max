@@ -49,7 +49,7 @@ export function createVkClient({
     token,
     options = {}
   ) {
-    const { attempts = 4, retryDelayMs = 800 } = options;
+    const { attempts = 6, retryDelayMs = 1000 } = options;
     let lastError;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
@@ -68,7 +68,9 @@ export function createVkClient({
           const error = new Error(`VK photo upload failed: ${uploadedResponse.status}`);
           error.status = uploadedResponse.status;
           error.uploadRetryable =
+            uploadedResponse.status === 404 ||
             uploadedResponse.status === 405 ||
+            uploadedResponse.status === 408 ||
             uploadedResponse.status === 429 ||
             uploadedResponse.status >= 500;
           throw error;
@@ -100,7 +102,9 @@ export function createVkClient({
         const retryable =
           error?.uploadRetryable === true ||
           status === 0 ||
+          status === 404 ||
           status === 405 ||
+          status === 408 ||
           status === 429 ||
           status >= 500;
         if (attempt >= attempts || !retryable) throw error;
