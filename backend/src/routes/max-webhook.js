@@ -18,6 +18,7 @@ export function extractMaxChannelPost(update) {
   const chatId = String(rawChatId).trim();
   if (!MAX_CHAT_ID_PATTERN.test(chatId)) return null;
   const text = typeof body.text === 'string' ? body.text : '';
+  if (text.trim().startsWith('Объявление из ВКонтакте')) return null;
   const images = Array.isArray(body.attachments)
     ? body.attachments
         .filter(
