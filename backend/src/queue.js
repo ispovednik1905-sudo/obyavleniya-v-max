@@ -7,6 +7,7 @@ export const JOB_NAMES = {
   publishListing: 'publish_listing',
   maxToVk: 'max_to_vk',
   maxChannelToVk: 'max_channel_to_vk',
+  pollMaxChannel: 'poll_max_channel',
   vkToMax: 'vk_to_max',
   markSold: 'mark_sold',
   hideListing: 'hide_listing',
@@ -131,5 +132,10 @@ export async function scheduleRecurringJobs(queue) {
     'retention-daily',
     { pattern: '30 3 * * *' },
     { name: JOB_NAMES.retention, data: {} }
+  );
+  await queue.upsertJobScheduler(
+    'poll-max-channel',
+    { every: 30_000 },
+    { name: JOB_NAMES.pollMaxChannel, data: {} }
   );
 }

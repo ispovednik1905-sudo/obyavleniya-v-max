@@ -21,7 +21,7 @@ import {
 import { uploadListingImages } from './listing-media.js';
 import { backendMessages } from './i18n/ru.js';
 import { isPathInside } from './upload.js';
-import { JOB_NAMES } from './queue.js';
+import { JOB_NAMES, enqueueMaxChannelToVk } from './queue.js';
 import { getEffectivePublishChatId } from './settings.js';
 
 async function recordSyncLog(pool, entry) {
@@ -358,6 +358,74 @@ async function fetchMaxImage(url) {
   return { buffer: converted, mimeType: 'image/jpeg', filename: 'photo.jpg' };
 }
 
+function extractMirrorPost(message) {
+  if (!message || typeof message !== 'object') return null;
+  const body = message.body && typeof message.body === 'object' ? message.body : {};
+  const mid = body.mid ? String(body.mid).trim() : '';
+  if (!mid) return null;
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (text.trim().startsWith('Объявление из ВКонтакте')) return null;
+  const images = Array.isArray(body.attachments)
+    ? body.attachments
+        .filter(
+          (attachment) =>
+            attachment &&
+            attachment.type === 'image' &&
+            typeof attachment.payload?.url === 'string' &&
+            attachment.payload.url.startsWith('https://')
+        )
+        .slice(0, 10)
+        .map((attachment) => ({
+          url: attachment.payload.url,
+          photoId: attachment.payload.photo_id ?? null,
+        }))
+    : [];
+  if (!text.trim() && !images.length) return null;
+  return { mid, text, images };
+}
+
+async function handlePollMaxChannel(ctx) {
+  const { pool, config, queue } = ctx;
+  const publishChatId = await getEffectivePublishChatId(pool, config);
+  if (!publishChatId || !config.botToken || !queue) return { skipped: 'not_configured' };
+  const url = new URL(config.messagesUrl);
+  url.searchParams.set('chat_id', publishChatId);
+  url.searchParams.set('count', '30');
+  const response = await fetch(url, {
+    headers: { Authorization: config.botToken },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`MAX messages poll failed: ${response.status}`);
+  const data = await response.json().catch(() => ({}));
+  const messages = Array.isArray(data?.messages) ? data.messages : [];
+  let enqueued = 0;
+  for (const message of messages) {
+    const post = extractMirrorPost(message);
+    if (!post) continue;
+    const knownListing = await pool.query(
+      'SELECT 1 FROM listings WHERE max_message_id = $1 LIMIT 1',
+      [post.mid]
+    );
+    if (knownListing.rows.length) continue;
+    const alreadySynced = await pool.query(
+      `SELECT 1 FROM synced_messages
+       WHERE (source_platform = 'max' AND source_message_id = $1)
+          OR (target_platform = 'max' AND target_message_id = $1)
+       LIMIT 1`,
+      [post.mid]
+    );
+    if (alreadySynced.rows.length) continue;
+    await enqueueMaxChannelToVk(queue, {
+      chatId: publishChatId,
+      mid: post.mid,
+      text: post.text,
+      images: post.images,
+    });
+    enqueued += 1;
+  }
+  return { checked: messages.length, enqueued };
+}
+
 async function handleMaxChannelToVk(job, ctx) {
   const { pool, config, secrets, vk } = ctx;
   const chatId = String(job.data?.chatId || '');
@@ -365,6 +433,7 @@ async function handleMaxChannelToVk(job, ctx) {
   const text = String(job.data?.text || '').slice(0, 4000);
   const rawImages = Array.isArray(job.data?.images) ? job.data.images.slice(0, 10) : [];
   if (!chatId || !mid) return { skipped: 'invalid_data' };
+  if (text.trim().startsWith('Объявление из ВКонтакте')) return { skipped: 'vk_origin' };
 
   const rules = await pool.query(
     `SELECT r.* FROM sync_rules r
@@ -421,7 +490,7 @@ async function handleMaxChannelToVk(job, ctx) {
         {
           owner_id: -Number(rule.vk_group_id),
           from_group: 1,
-          message: text || '.',
+          message: text || ' ',
           ...(attachments.length ? { attachments: attachments.join(',') } : {}),
         },
         credentials.postToken,
@@ -512,6 +581,7 @@ export function createJobHandlers(ctx) {
     [JOB_NAMES.publishListing]: (job) => publishListingJob({ listingId: job.data.listingId, ctx, job }),
     [JOB_NAMES.maxToVk]: (job) => handleMaxToVk(job, ctx),
     [JOB_NAMES.maxChannelToVk]: (job) => handleMaxChannelToVk(job, ctx),
+    [JOB_NAMES.pollMaxChannel]: () => handlePollMaxChannel(ctx),
     [JOB_NAMES.vkToMax]: (job) => handleVkToMax(job, ctx),
     [JOB_NAMES.markSold]: (job) => handleMarkSold(job, ctx),
     [JOB_NAMES.hideListing]: (job) => handleHideListing(job, ctx),
