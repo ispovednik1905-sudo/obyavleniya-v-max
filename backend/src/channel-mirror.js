@@ -11,6 +11,13 @@ export function hashMirroredContent(text, images = []) {
     .digest('hex');
 }
 
+export function normalizeMirrorText(value) {
+  return String(value ?? '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r\n/g, '\n')
+    .trim();
+}
+
 export function formatMirroredChannelText(text) {
   const raw = typeof text === 'string' ? text : '';
   const lines = raw.split('\n');
