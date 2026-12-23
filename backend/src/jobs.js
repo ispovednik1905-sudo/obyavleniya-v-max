@@ -370,6 +370,18 @@ async function maxMessageExists(config, mid) {
   return true;
 }
 
+async function runWithConcurrency(items, concurrency, worker) {
+  const queue = [...items];
+  const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    for (;;) {
+      const item = queue.shift();
+      if (item === undefined) return;
+      await worker(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
 async function deleteVkWallPostWithFallback(ctx, groupId, postId, credentials) {
   const tokens = [credentials.token, credentials.postToken].filter(Boolean);
   let lastError;
@@ -398,7 +410,7 @@ async function handleReconcileMirror(ctx) {
      FROM synced_messages
      WHERE source_platform = 'max' AND source_chat_id = $1 AND target_platform = 'vk'
      ORDER BY synced_at DESC
-     LIMIT 30`,
+     LIMIT 200`,
     [chatId]
   );
   const rows = rowsResult.rows;
@@ -440,6 +452,19 @@ async function handleReconcileMirror(ctx) {
       continue;
     }
 
+    const maxExistence = new Map();
+    const vkExistingRows = groupRows.filter((row) => present.has(String(row.target_message_id)));
+    await runWithConcurrency(vkExistingRows, 8, async (row) => {
+      try {
+        maxExistence.set(
+          row.source_message_id,
+          await maxMessageExists(config, row.source_message_id)
+        );
+      } catch {
+        // Unknown state: leave the pair untouched until the next reconciliation.
+      }
+    });
+
     for (const row of groupRows) {
       const vkDeleted = !present.has(String(row.target_message_id));
       if (vkDeleted) {
@@ -464,13 +489,7 @@ async function handleReconcileMirror(ctx) {
         continue;
       }
 
-      let exists;
-      try {
-        exists = await maxMessageExists(config, row.source_message_id);
-      } catch {
-        continue;
-      }
-      if (exists) continue;
+      if (maxExistence.get(row.source_message_id) !== false) continue;
       try {
         await deleteVkWallPostWithFallback(ctx, groupId, row.target_message_id, credentials);
         await pool.query(
