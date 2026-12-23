@@ -56,12 +56,13 @@ test('poll_max_channel enqueues new channel posts and skips synced/VK-origin one
       queue,
     });
     const result = await handlers[JOB_NAMES.pollMaxChannel]({ data: {} });
-    assert.equal(result.enqueued, 1);
-    assert.equal(added.length, 1);
+    assert.equal(result.enqueued, 2);
+    assert.equal(added.length, 2);
     assert.equal(added[0].name, JOB_NAMES.maxChannelToVk);
     assert.equal(added[0].data.mid, 'mid.new');
     assert.equal(added[0].data.text, 'Новый пост');
     assert.deepEqual(added[0].data.images, [{ url: 'https://cdn.example/1.jpg', photoId: '1' }]);
+    assert.equal(added[1].data.mid, 'mid.vk');
   } finally {
     globalThis.fetch = originalFetch;
   }

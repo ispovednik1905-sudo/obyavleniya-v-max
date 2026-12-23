@@ -84,17 +84,15 @@ test('message_created channel post extracts text and https images up to ten', ()
   });
 });
 
-test('posts imported from VK are not mirrored back to VK', () => {
-  assert.equal(
-    extractMaxChannelPost({
-      update_type: 'message_created',
-      message: {
-        recipient: { chat_id: -75951656555061, chat_type: 'channel' },
-        body: { mid: 'mid.vk.1', text: 'Объявление из ВКонтакте\n📌 Тест' },
-      },
-    }),
-    null
-  );
+test('VK mini-app listing posts in the channel are mirrored unless already synced', () => {
+  const post = extractMaxChannelPost({
+    update_type: 'message_created',
+    message: {
+      recipient: { chat_id: -75951656555061, chat_type: 'channel' },
+      body: { mid: 'mid.vk.1', text: 'Объявление из ВКонтакте\n📌 Охранник' },
+    },
+  });
+  assert.equal(post.mid, 'mid.vk.1');
 });
 
 test('non-channel updates are not treated as channel posts', () => {
