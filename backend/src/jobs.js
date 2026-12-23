@@ -364,7 +364,6 @@ function extractMirrorPost(message) {
   const mid = body.mid ? String(body.mid).trim() : '';
   if (!mid) return null;
   const text = typeof body.text === 'string' ? body.text : '';
-  if (text.trim().startsWith('Объявление из ВКонтакте')) return null;
   const images = Array.isArray(body.attachments)
     ? body.attachments
         .filter(
@@ -433,7 +432,6 @@ async function handleMaxChannelToVk(job, ctx) {
   const text = String(job.data?.text || '').slice(0, 4000);
   const rawImages = Array.isArray(job.data?.images) ? job.data.images.slice(0, 10) : [];
   if (!chatId || !mid) return { skipped: 'invalid_data' };
-  if (text.trim().startsWith('Объявление из ВКонтакте')) return { skipped: 'vk_origin' };
 
   const rules = await pool.query(
     `SELECT r.* FROM sync_rules r
