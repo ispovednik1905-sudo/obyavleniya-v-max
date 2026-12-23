@@ -7,12 +7,13 @@ test('poll_max_channel enqueues new channel posts and skips synced/VK-origin one
   const added = [];
   const pool = {
     async query(sql, params) {
+      const ids = Array.isArray(params?.[0]) ? params[0] : [];
       if (/FROM app_settings/.test(sql)) return { rows: [] };
       if (/FROM listings/.test(sql)) {
-        return { rows: params[0] === 'mid.known' ? [{ '?column?': 1 }] : [] };
+        return { rows: ids.includes('mid.known') ? [{ max_message_id: 'mid.known' }] : [] };
       }
       if (/FROM synced_messages/.test(sql)) {
-        return { rows: params[0] === 'mid.synced' ? [{ '?column?': 1 }] : [] };
+        return { rows: ids.includes('mid.synced') ? [{ mid: 'mid.synced' }] : [] };
       }
       return { rows: [] };
     },
