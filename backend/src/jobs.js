@@ -389,7 +389,7 @@ async function handlePollMaxChannel(ctx) {
   if (!publishChatId || !config.botToken || !queue) return { skipped: 'not_configured' };
   const url = new URL(config.messagesUrl);
   url.searchParams.set('chat_id', publishChatId);
-  url.searchParams.set('count', '30');
+  url.searchParams.set('count', '20');
   const response = await fetch(url, {
     headers: { Authorization: config.botToken },
     signal: AbortSignal.timeout(15_000),
@@ -397,23 +397,28 @@ async function handlePollMaxChannel(ctx) {
   if (!response.ok) throw new Error(`MAX messages poll failed: ${response.status}`);
   const data = await response.json().catch(() => ({}));
   const messages = Array.isArray(data?.messages) ? data.messages : [];
+  const posts = messages.map(extractMirrorPost).filter(Boolean);
+  if (!posts.length) return { checked: messages.length, enqueued: 0 };
+
+  const mids = posts.map((post) => post.mid);
+  const listed = await pool.query(
+    'SELECT max_message_id FROM listings WHERE max_message_id = ANY($1::text[])',
+    [mids]
+  );
+  const known = new Set(listed.rows.map((row) => row.max_message_id));
+  const syncedResult = await pool.query(
+    `SELECT source_message_id AS mid FROM synced_messages
+     WHERE source_platform = 'max' AND source_message_id = ANY($1::text[])
+     UNION
+     SELECT target_message_id AS mid FROM synced_messages
+     WHERE target_platform = 'max' AND target_message_id = ANY($1::text[])`,
+    [mids]
+  );
+  const synced = new Set(syncedResult.rows.map((row) => row.mid));
+
   let enqueued = 0;
-  for (const message of messages) {
-    const post = extractMirrorPost(message);
-    if (!post) continue;
-    const knownListing = await pool.query(
-      'SELECT 1 FROM listings WHERE max_message_id = $1 LIMIT 1',
-      [post.mid]
-    );
-    if (knownListing.rows.length) continue;
-    const alreadySynced = await pool.query(
-      `SELECT 1 FROM synced_messages
-       WHERE (source_platform = 'max' AND source_message_id = $1)
-          OR (target_platform = 'max' AND target_message_id = $1)
-       LIMIT 1`,
-      [post.mid]
-    );
-    if (alreadySynced.rows.length) continue;
+  for (const post of posts) {
+    if (known.has(post.mid) || synced.has(post.mid)) continue;
     await enqueueMaxChannelToVk(queue, {
       chatId: publishChatId,
       mid: post.mid,

@@ -135,7 +135,7 @@ export async function scheduleRecurringJobs(queue) {
   );
   await queue.upsertJobScheduler(
     'poll-max-channel',
-    { every: 30_000 },
+    { every: 5_000 },
     { name: JOB_NAMES.pollMaxChannel, data: {} }
   );
 }
