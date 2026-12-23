@@ -8,6 +8,7 @@ export const JOB_NAMES = {
   maxToVk: 'max_to_vk',
   maxChannelToVk: 'max_channel_to_vk',
   pollMaxChannel: 'poll_max_channel',
+  reconcileMirror: 'reconcile_mirror',
   vkToMax: 'vk_to_max',
   markSold: 'mark_sold',
   hideListing: 'hide_listing',
@@ -137,5 +138,10 @@ export async function scheduleRecurringJobs(queue) {
     'poll-max-channel',
     { every: 5_000 },
     { name: JOB_NAMES.pollMaxChannel, data: {} }
+  );
+  await queue.upsertJobScheduler(
+    'reconcile-mirror',
+    { every: 60_000 },
+    { name: JOB_NAMES.reconcileMirror, data: {} }
   );
 }

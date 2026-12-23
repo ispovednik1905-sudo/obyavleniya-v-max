@@ -1,4 +1,5 @@
 import { secureStringEqual } from '../auth.js';
+import { extractMirroredMessage } from '../channel-mirror.js';
 import { getMaxChat } from '../max.js';
 import { createSlidingWindowLimiter } from '../rate-limiter.js';
 import { enqueueMaxChannelToVk } from '../queue.js';
@@ -10,31 +11,13 @@ const DIALOG_ONLY_UPDATES = new Set(['bot_started', 'bot_stopped', 'dialog_remov
 export function extractMaxChannelPost(update) {
   if (!update || update.update_type !== 'message_created') return null;
   const message = update.message && typeof update.message === 'object' ? update.message : {};
-  const body = message.body && typeof message.body === 'object' ? message.body : {};
-  const mid = body.mid ? String(body.mid).trim() : '';
-  if (!mid) return null;
   const rawChatId = message.recipient?.chat_id ?? update.chat_id;
   if (rawChatId === undefined || rawChatId === null) return null;
   const chatId = String(rawChatId).trim();
   if (!MAX_CHAT_ID_PATTERN.test(chatId)) return null;
-  const text = typeof body.text === 'string' ? body.text : '';
-  const images = Array.isArray(body.attachments)
-    ? body.attachments
-        .filter(
-          (attachment) =>
-            attachment &&
-            attachment.type === 'image' &&
-            typeof attachment.payload?.url === 'string' &&
-            attachment.payload.url.startsWith('https://')
-        )
-        .slice(0, 10)
-        .map((attachment) => ({
-          url: attachment.payload.url,
-          photoId: attachment.payload.photo_id ?? null,
-        }))
-    : [];
-  if (!text.trim() && !images.length) return null;
-  return { chatId, mid, text, images };
+  const content = extractMirroredMessage(message);
+  if (!content) return null;
+  return { chatId, ...content };
 }
 
 export function extractMaxUpdateChat(update) {

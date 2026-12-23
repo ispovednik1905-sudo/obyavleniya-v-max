@@ -22,6 +22,7 @@ import { uploadListingImages } from './listing-media.js';
 import { backendMessages } from './i18n/ru.js';
 import { isPathInside } from './upload.js';
 import { JOB_NAMES, enqueueMaxChannelToVk } from './queue.js';
+import { extractMirroredMessage, formatMirroredChannelText } from './channel-mirror.js';
 import { getEffectivePublishChatId } from './settings.js';
 
 async function recordSyncLog(pool, entry) {
@@ -358,29 +359,140 @@ async function fetchMaxImage(url) {
   return { buffer: converted, mimeType: 'image/jpeg', filename: 'photo.jpg' };
 }
 
-function extractMirrorPost(message) {
-  if (!message || typeof message !== 'object') return null;
-  const body = message.body && typeof message.body === 'object' ? message.body : {};
-  const mid = body.mid ? String(body.mid).trim() : '';
-  if (!mid) return null;
-  const text = typeof body.text === 'string' ? body.text : '';
-  const images = Array.isArray(body.attachments)
-    ? body.attachments
-        .filter(
-          (attachment) =>
-            attachment &&
-            attachment.type === 'image' &&
-            typeof attachment.payload?.url === 'string' &&
-            attachment.payload.url.startsWith('https://')
-        )
-        .slice(0, 10)
-        .map((attachment) => ({
-          url: attachment.payload.url,
-          photoId: attachment.payload.photo_id ?? null,
-        }))
-    : [];
-  if (!text.trim() && !images.length) return null;
-  return { mid, text, images };
+async function maxMessageExists(config, mid) {
+  const url = `${new URL(config.messagesUrl).origin}/messages/${encodeURIComponent(mid)}`;
+  const response = await fetch(url, {
+    headers: { Authorization: config.botToken },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error(`MAX message check failed: ${response.status}`);
+  return true;
+}
+
+async function deleteVkWallPostWithFallback(ctx, groupId, postId, credentials) {
+  const tokens = [credentials.token, credentials.postToken].filter(Boolean);
+  let lastError;
+  for (const token of tokens) {
+    try {
+      await ctx.vk.call(
+        'wall.delete',
+        { owner_id: -Number(groupId), post_id: String(postId) },
+        token,
+        { skipRateLimit: true }
+      );
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error('VK wall.delete failed');
+}
+
+async function handleReconcileMirror(ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const chatId = await getEffectivePublishChatId(pool, config);
+  if (!chatId || !config.botToken) return { skipped: 'not_configured' };
+  const rowsResult = await pool.query(
+    `SELECT source_message_id, target_chat_id, target_message_id
+     FROM synced_messages
+     WHERE source_platform = 'max' AND source_chat_id = $1 AND target_platform = 'vk'
+     ORDER BY synced_at DESC
+     LIMIT 30`,
+    [chatId]
+  );
+  const rows = rowsResult.rows;
+  if (!rows.length) return { checked: 0, removedVk: 0, removedMax: 0 };
+
+  const byGroup = new Map();
+  for (const row of rows) {
+    const groupId = String(row.target_chat_id);
+    if (!byGroup.has(groupId)) byGroup.set(groupId, []);
+    byGroup.get(groupId).push(row);
+  }
+
+  let removedVk = 0;
+  let removedMax = 0;
+  for (const [groupId, groupRows] of byGroup.entries()) {
+    let credentials;
+    try {
+      credentials = await resolveVkCredentials(pool, config, secrets, groupId);
+    } catch {
+      continue;
+    }
+    if (!credentials.token) continue;
+
+    let present;
+    try {
+      const posts = groupRows.map((row) => `-${groupId}_${row.target_message_id}`).join(',');
+      const result = await vk.call(
+        'wall.getById',
+        { posts },
+        credentials.token,
+        { skipRateLimit: true }
+      );
+      present = new Set(
+        (result.items || [])
+          .filter((item) => !item.is_deleted)
+          .map((item) => String(item.id))
+      );
+    } catch {
+      continue;
+    }
+
+    for (const row of groupRows) {
+      const vkDeleted = !present.has(String(row.target_message_id));
+      if (vkDeleted) {
+        try {
+          await deleteMaxMessage(row.source_message_id, config.botToken, config.messagesUrl);
+          await pool.query(
+            `DELETE FROM synced_messages
+             WHERE source_platform = 'max' AND source_message_id = $1 AND source_chat_id = $2
+               AND target_platform = 'vk' AND target_chat_id = $3`,
+            [row.source_message_id, chatId, groupId]
+          );
+          removedMax += 1;
+        } catch (error) {
+          await recordSyncLog(pool, {
+            sourcePlatform: 'max',
+            sourceId: row.source_message_id,
+            targetPlatform: 'max',
+            status: 'error',
+            errorMessage: `mirror delete max: ${safeError(error)}`,
+          }).catch(() => {});
+        }
+        continue;
+      }
+
+      let exists;
+      try {
+        exists = await maxMessageExists(config, row.source_message_id);
+      } catch {
+        continue;
+      }
+      if (exists) continue;
+      try {
+        await deleteVkWallPostWithFallback(ctx, groupId, row.target_message_id, credentials);
+        await pool.query(
+          `DELETE FROM synced_messages
+           WHERE source_platform = 'max' AND source_message_id = $1 AND source_chat_id = $2
+             AND target_platform = 'vk' AND target_chat_id = $3`,
+          [row.source_message_id, chatId, groupId]
+        );
+        removedVk += 1;
+      } catch (error) {
+        await recordSyncLog(pool, {
+          sourcePlatform: 'max',
+          sourceId: row.source_message_id,
+          targetPlatform: 'vk',
+          targetId: row.target_message_id,
+          status: 'error',
+          errorMessage: `mirror delete vk: ${safeError(error)}`,
+        }).catch(() => {});
+      }
+    }
+  }
+  return { checked: rows.length, removedVk, removedMax };
 }
 
 async function handlePollMaxChannel(ctx) {
@@ -397,7 +509,7 @@ async function handlePollMaxChannel(ctx) {
   if (!response.ok) throw new Error(`MAX messages poll failed: ${response.status}`);
   const data = await response.json().catch(() => ({}));
   const messages = Array.isArray(data?.messages) ? data.messages : [];
-  const posts = messages.map(extractMirrorPost).filter(Boolean);
+  const posts = messages.map(extractMirroredMessage).filter(Boolean);
   if (!posts.length) return { checked: messages.length, enqueued: 0 };
 
   const mids = posts.map((post) => post.mid);
@@ -434,9 +546,10 @@ async function handleMaxChannelToVk(job, ctx) {
   const { pool, config, secrets, vk } = ctx;
   const chatId = String(job.data?.chatId || '');
   const mid = String(job.data?.mid || '');
-  const text = String(job.data?.text || '').slice(0, 4000);
+  const text = formatMirroredChannelText(String(job.data?.text || '')).slice(0, 4000);
   const rawImages = Array.isArray(job.data?.images) ? job.data.images.slice(0, 10) : [];
   if (!chatId || !mid) return { skipped: 'invalid_data' };
+  if (!text) return { skipped: 'photo_only' };
 
   const rules = await pool.query(
     `SELECT r.* FROM sync_rules r
@@ -585,6 +698,7 @@ export function createJobHandlers(ctx) {
     [JOB_NAMES.maxToVk]: (job) => handleMaxToVk(job, ctx),
     [JOB_NAMES.maxChannelToVk]: (job) => handleMaxChannelToVk(job, ctx),
     [JOB_NAMES.pollMaxChannel]: () => handlePollMaxChannel(ctx),
+    [JOB_NAMES.reconcileMirror]: () => handleReconcileMirror(ctx),
     [JOB_NAMES.vkToMax]: (job) => handleVkToMax(job, ctx),
     [JOB_NAMES.markSold]: (job) => handleMarkSold(job, ctx),
     [JOB_NAMES.hideListing]: (job) => handleHideListing(job, ctx),
