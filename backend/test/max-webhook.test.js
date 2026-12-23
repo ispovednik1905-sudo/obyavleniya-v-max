@@ -5,7 +5,11 @@ import {
   listMaxSubscriptions,
   subscribeMaxWebhook,
 } from '../src/max.js';
-import { extractMaxChannelPost, extractMaxUpdateChat } from '../src/routes/max-webhook.js';
+import {
+  extractMaxChannelMutation,
+  extractMaxChannelPost,
+  extractMaxUpdateChat,
+} from '../src/routes/max-webhook.js';
 
 test('bot_added update exposes channel chat id', () => {
   const chat = extractMaxUpdateChat({
@@ -93,6 +97,36 @@ test('VK mini-app listing posts in the channel are mirrored unless already synce
     },
   });
   assert.equal(post.mid, 'mid.vk.1');
+});
+
+test('message_edited and message_removed channel updates expose mid and chat id', () => {
+  assert.deepEqual(
+    extractMaxChannelMutation({
+      update_type: 'message_edited',
+      message: {
+        recipient: { chat_id: -75951656555061, chat_type: 'channel' },
+        body: { mid: 'mid.edited.1', text: 'ПРОДАНО' },
+      },
+    }),
+    { chatId: '-75951656555061', mid: 'mid.edited.1' }
+  );
+  assert.deepEqual(
+    extractMaxChannelMutation({
+      update_type: 'message_removed',
+      chat_id: -75951656555061,
+      message_id: { mid: 'mid.removed.1' },
+      user_id: 42,
+    }),
+    { chatId: '-75951656555061', mid: 'mid.removed.1' }
+  );
+  assert.equal(extractMaxChannelMutation({ update_type: 'message_created' }), null);
+  assert.equal(
+    extractMaxChannelMutation({
+      update_type: 'message_edited',
+      message: { recipient: { chat_id: 42, chat_type: 'dialog' }, body: { text: 'x' } },
+    }),
+    null
+  );
 });
 
 test('non-channel updates are not treated as channel posts', () => {

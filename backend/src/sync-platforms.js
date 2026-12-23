@@ -271,12 +271,22 @@ export async function editVkPost(ctx, groupId, postId, message) {
 export async function deleteVkPost(ctx, groupId, postId) {
   const credentials = await resolveVkCredentials(ctx.pool, ctx.config, ctx.secrets, groupId);
   if (!credentials.token) throw new Error('VK access token is not configured for this community');
-  await ctx.vk.call(
-    'wall.delete',
-    { owner_id: -Number(groupId), post_id: postId },
-    credentials.postToken || credentials.token,
-    { rateLimitKey: groupId }
-  );
+  const tokens = [credentials.token, credentials.postToken].filter(Boolean);
+  let lastError;
+  for (const token of tokens) {
+    try {
+      await ctx.vk.call(
+        'wall.delete',
+        { owner_id: -Number(groupId), post_id: postId },
+        token,
+        { rateLimitKey: groupId }
+      );
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error('VK wall.delete failed');
 }
 
 export async function checkVkGroup(ctx, groupId, token) {
