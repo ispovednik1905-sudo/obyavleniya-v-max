@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { createJobHandlers } from '../src/jobs.js';
 import { JOB_NAMES } from '../src/queue.js';
 
-function createMirrorCtx({ vkCalls, queries, messageText, sourceHash = 'old-hash' }) {
+function createMirrorCtx({
+  vkCalls,
+  queries,
+  messageText,
+  sourceHash = 'old-hash',
+  attachments = [],
+  vkItem = null,
+}) {
   let syncedRow = {
     id: '7',
     source_message_id: 'mid.1',
@@ -55,7 +62,7 @@ function createMirrorCtx({ vkCalls, queries, messageText, sourceHash = 'old-hash
         vkCalls.push({ method, params, token });
         if (method === 'wall.post') return { post_id: 777 };
         if (method === 'wall.delete') return { ok: true };
-        return { items: [] };
+        return { items: vkItem ? [vkItem] : [] };
       },
     },
   };
@@ -64,7 +71,7 @@ function createMirrorCtx({ vkCalls, queries, messageText, sourceHash = 'old-hash
     new Response(
       JSON.stringify({
         recipient: { chat_id: -100, chat_type: 'channel' },
-        body: { mid: 'mid.1', text: messageText, attachments: [] },
+        body: { mid: 'mid.1', text: messageText, attachments },
       }),
       { status: 200 }
     );
@@ -84,6 +91,7 @@ test('max_message_sync replaces the VK post when MAX text is edited (sold/restor
     vkCalls,
     queries,
     messageText: 'ПРОДАНО\n\nЛада',
+    vkItem: { id: 18, text: 'Лада', attachments: [] },
   });
   try {
     const handlers = createJobHandlers(harness.ctx);
@@ -122,6 +130,39 @@ test('max_message_sync skips VK calls when the MAX snapshot hash is unchanged', 
     });
     assert.deepEqual(result, { updated: 0, created: 0, unchanged: 1 });
     assert.equal(vkCalls.length, 0);
+  } finally {
+    harness.restore();
+  }
+});
+
+test('max_message_sync treats VK non-breaking spaces as equal and backfills the hash', async () => {
+  const vkCalls = [];
+  const queries = [];
+  const harness = createMirrorCtx({
+    vkCalls,
+    queries,
+    messageText: 'Цена 1\u00A0000 ₽',
+    sourceHash: null,
+    attachments: [{ type: 'image', payload: { url: 'https://cdn.example/1.jpg' } }],
+    vkItem: {
+      id: 18,
+      text: 'Цена 1 000 ₽',
+      attachments: [{ type: 'photo', photo: { owner_id: -240920529, id: 55 } }],
+    },
+  });
+  try {
+    const handlers = createJobHandlers(harness.ctx);
+    const result = await handlers[JOB_NAMES.maxMessageSync]({
+      data: { chatId: '-100', mid: 'mid.1' },
+    });
+    assert.deepEqual(result, { updated: 0, created: 0, unchanged: 1 });
+    assert.equal(vkCalls.some((call) => call.method === 'wall.post'), false);
+    assert.ok(
+      queries.some(
+        (query) =>
+          /UPDATE synced_messages SET source_hash/.test(query.sql) && query.params[1] === '7'
+      )
+    );
   } finally {
     harness.restore();
   }

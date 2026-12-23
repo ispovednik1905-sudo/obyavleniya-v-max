@@ -25,6 +25,7 @@ import {
   extractMirroredMessage,
   formatMirroredChannelText,
   hashMirroredContent,
+  normalizeMirrorText,
 } from './channel-mirror.js';
 import { getEffectivePublishChatId } from './settings.js';
 
@@ -411,11 +412,29 @@ async function uploadMirrorImages(ctx, images, groupId, credentials, mid) {
   return attachments;
 }
 
-async function createVkMirrorPost(ctx, { groupId, credentials, content, mid }) {
+function extractVkPhotoAttachments(item) {
+  if (!item || !Array.isArray(item.attachments)) return [];
+  return item.attachments
+    .filter(
+      (attachment) =>
+        attachment?.type === 'photo' &&
+        attachment.photo?.owner_id !== undefined &&
+        attachment.photo?.id !== undefined
+    )
+    .map((attachment) => `photo${attachment.photo.owner_id}_${attachment.photo.id}`);
+}
+
+async function createVkMirrorPost(
+  ctx,
+  { groupId, credentials, content, mid, reuseAttachments = null }
+) {
   if (!credentials.token) throw new Error('VK user token is not configured');
   const postToken = credentials.postToken || credentials.token;
   if (!postToken) throw new Error('VK posting token is not configured');
-  const attachments = await uploadMirrorImages(ctx, content.images, groupId, credentials, mid);
+  const attachments =
+    Array.isArray(reuseAttachments) && reuseAttachments.length === content.images.length
+      ? reuseAttachments
+      : await uploadMirrorImages(ctx, content.images, groupId, credentials, mid);
   const post = await ctx.vk.call(
     'wall.post',
     {
@@ -432,10 +451,19 @@ async function createVkMirrorPost(ctx, { groupId, credentials, content, mid }) {
   return postId;
 }
 
-async function replaceVkMirrorPost(ctx, { row, groupId, credentials, content }) {
+async function replaceVkMirrorPost(
+  ctx,
+  { row, groupId, credentials, content, reuseAttachments = null }
+) {
   const mid = String(row.source_message_id);
   const oldPostId = String(row.target_message_id);
-  const newPostId = await createVkMirrorPost(ctx, { groupId, credentials, content, mid });
+  const newPostId = await createVkMirrorPost(ctx, {
+    groupId,
+    credentials,
+    content,
+    mid,
+    reuseAttachments,
+  });
   const hash = mirrorContentHash(content);
 
   await ctx.pool.query(
@@ -558,29 +586,37 @@ async function handleMaxMessageSync(job, ctx) {
           unchanged += 1;
           continue;
         }
-        if (!prior.source_hash) {
-          if (!credentials.token) throw new Error('VK user token is not configured');
-          const current = await vk.call(
-            'wall.getById',
-            { posts: `-${groupId}_${prior.target_message_id}` },
-            credentials.token,
-            { skipRateLimit: true }
-          );
-          const item = (current.items || [])[0];
-          if (!item || item.is_deleted) {
-            unchanged += 1;
-            continue;
-          }
-          if (String(item.text || '').trim() === content.text.trim()) {
-            await pool.query('UPDATE synced_messages SET source_hash = $1 WHERE id = $2', [
-              hash,
-              prior.id,
-            ]);
-            unchanged += 1;
-            continue;
-          }
+        if (!credentials.token) throw new Error('VK user token is not configured');
+        const current = await vk.call(
+          'wall.getById',
+          { posts: `-${groupId}_${prior.target_message_id}` },
+          credentials.token,
+          { skipRateLimit: true }
+        );
+        const item = (current.items || [])[0];
+        if (!item || item.is_deleted) {
+          unchanged += 1;
+          continue;
         }
-        await replaceVkMirrorPost(ctx, { row: prior, groupId, credentials, content });
+        if (
+          !prior.source_hash &&
+          normalizeMirrorText(item.text) === normalizeMirrorText(content.text)
+        ) {
+          await pool.query('UPDATE synced_messages SET source_hash = $1 WHERE id = $2', [
+            hash,
+            prior.id,
+          ]);
+          unchanged += 1;
+          continue;
+        }
+        const reuseAttachments = extractVkPhotoAttachments(item);
+        await replaceVkMirrorPost(ctx, {
+          row: prior,
+          groupId,
+          credentials,
+          content,
+          reuseAttachments: reuseAttachments.length === content.images.length ? reuseAttachments : null,
+        });
         updated += 1;
         continue;
       }
@@ -751,15 +787,20 @@ async function handleReconcileMirror(ctx) {
       }
 
       const hash = mirrorContentHash(state.content);
-      const vkText = String(vkItem.text || '').trim();
+      const vkText = normalizeMirrorText(vkItem.text);
       const hashChanged = Boolean(row.source_hash) && row.source_hash !== hash;
-      if (vkText !== state.content.text.trim() || hashChanged) {
+      if (vkText !== normalizeMirrorText(state.content.text) || hashChanged) {
         try {
+          const existingAttachments = extractVkPhotoAttachments(vkItem);
           await replaceVkMirrorPost(ctx, {
             row,
             groupId,
             credentials,
             content: state.content,
+            reuseAttachments:
+              existingAttachments.length === state.content.images.length
+                ? existingAttachments
+                : null,
           });
           updatedVk += 1;
         } catch (error) {
