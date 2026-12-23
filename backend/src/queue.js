@@ -7,6 +7,7 @@ export const JOB_NAMES = {
   publishListing: 'publish_listing',
   maxToVk: 'max_to_vk',
   maxChannelToVk: 'max_channel_to_vk',
+  maxMessageSync: 'max_message_sync',
   pollMaxChannel: 'poll_max_channel',
   reconcileMirror: 'reconcile_mirror',
   vkToMax: 'vk_to_max',
@@ -87,6 +88,19 @@ export async function enqueueMaxChannelToVk(queue, { chatId, mid, text, images =
         photoId: item.photoId ? String(item.photoId) : null,
       })),
     },
+    { jobId }
+  );
+}
+
+export async function enqueueMaxMessageSync(queue, { chatId, mid }) {
+  const jobId = `max-sync-${String(chatId).replace(/[^a-zA-Z0-9_-]/g, '_')}-${String(mid).replace(
+    /[^a-zA-Z0-9_-]/g,
+    '_'
+  )}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.maxMessageSync,
+    { chatId: String(chatId), mid: String(mid) },
     { jobId }
   );
 }

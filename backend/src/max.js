@@ -16,6 +16,8 @@ export const MAX_WEBHOOK_UPDATE_TYPES = [
   'bot_admin_permissions_changed',
   'message_chat_created',
   'message_created',
+  'message_edited',
+  'message_removed',
 ];
 
 function parseInitDataChat(raw) {
@@ -381,6 +383,29 @@ export async function getMaxChat(chatId, token, messagesUrl, options = {}) {
     title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : null,
     status: typeof body.status === 'string' ? body.status : null,
   };
+}
+
+export async function getMaxMessage(messageId, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch, timeoutMs = 10_000 } = options;
+  if (!token || !messageId) throw new Error('MAX_BOT_TOKEN and message ID are required');
+  const response = await fetchImpl(
+    `${maxApiOrigin(messagesUrl)}/messages/${encodeURIComponent(String(messageId))}`,
+    {
+      headers: authHeader(token),
+      signal:
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(timeoutMs)
+          : undefined,
+    }
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const error = new Error(`MAX message fetch failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  const body = await response.json().catch(() => null);
+  return body && typeof body === 'object' ? body : null;
 }
 
 export async function listMaxSubscriptions(token, messagesUrl, options = {}) {

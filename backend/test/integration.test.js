@@ -662,6 +662,39 @@ test('integration: listings, outbox, upload, moderation, webhook and admin', { s
     }
   });
 
+  await t.test('MAX channel message_edited and message_removed are queued for mirror sync', async () => {
+    const before = jobs.filter((job) => job.name === 'max_message_sync').length;
+    const edited = await app.inject({
+      method: 'POST',
+      url: '/api/max/webhook',
+      headers: { 'x-max-bot-api-secret': 'test-max-webhook-secret' },
+      payload: {
+        update_type: 'message_edited',
+        message: {
+          recipient: { chat_id: 777, chat_type: 'channel' },
+          body: { mid: 'mid.channel.edited', text: 'PRODANO' },
+        },
+      },
+    });
+    assert.equal(edited.statusCode, 200);
+    const removed = await app.inject({
+      method: 'POST',
+      url: '/api/max/webhook',
+      headers: { 'x-max-bot-api-secret': 'test-max-webhook-secret' },
+      payload: {
+        update_type: 'message_removed',
+        chat_id: 777,
+        message_id: { mid: 'mid.channel.removed' },
+        user_id: 42,
+      },
+    });
+    assert.equal(removed.statusCode, 200);
+    const syncJobs = jobs.filter((job) => job.name === 'max_message_sync');
+    assert.equal(syncJobs.length, before + 2);
+    assert.equal(syncJobs[syncJobs.length - 2].data.mid, 'mid.channel.edited');
+    assert.equal(syncJobs[syncJobs.length - 1].data.mid, 'mid.channel.removed');
+  });
+
   await t.test('MAX webhook and initData expose chats for publish channel selection', async () => {
     const wrongSecret = await app.inject({
       method: 'POST',

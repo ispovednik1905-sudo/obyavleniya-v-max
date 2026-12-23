@@ -4,25 +4,28 @@ import sharp from 'sharp';
 import { publishListingJob } from './publish.js';
 import {
   deleteVkPost,
-  editVkPost,
   resolveVkCredentials,
   safeError,
   sendSyncAlert,
   syncListingToVk,
   syncVkPostToMax,
-  buildVkText,
 } from './sync-platforms.js';
 import {
   buildListingAttachments,
   buildListingText,
   deleteMaxMessage,
   editMaxMessage,
+  getMaxMessage,
 } from './max.js';
 import { uploadListingImages } from './listing-media.js';
 import { backendMessages } from './i18n/ru.js';
 import { isPathInside } from './upload.js';
-import { JOB_NAMES, enqueueMaxChannelToVk } from './queue.js';
-import { extractMirroredMessage, formatMirroredChannelText } from './channel-mirror.js';
+import { JOB_NAMES, enqueueMaxChannelToVk, enqueueMaxMessageSync } from './queue.js';
+import {
+  extractMirroredMessage,
+  formatMirroredChannelText,
+  hashMirroredContent,
+} from './channel-mirror.js';
 import { getEffectivePublishChatId } from './settings.js';
 
 async function recordSyncLog(pool, entry) {
@@ -178,7 +181,7 @@ async function handleVkToMax(job, ctx) {
 }
 
 async function handleMarkSold(job, ctx) {
-  const { pool, config, secrets, vk } = ctx;
+  const { pool, config } = ctx;
   const result = await pool.query(
     `SELECT l.*, u.username AS seller_username, u.first_name AS seller_first_name,
             c.label AS category_label, sc.label AS subcategory_label
@@ -216,23 +219,10 @@ async function handleMarkSold(job, ctx) {
   );
 
   if (config.syncEnabled) {
-    const vkText = backendMessages.post.soldText(buildVkText(listingView));
-    const posts = await loadVkPostsForListing(pool, listing.max_message_id, publishChatId);
-    for (const post of posts) {
-      try {
-        await editVkPost({ pool, config, secrets, vk }, post.vk_group_id, post.post_id, vkText);
-      } catch (error) {
-        await recordSyncLog(pool, {
-          ruleId: post.rule_id,
-          sourcePlatform: 'max',
-          sourceId: String(listing.max_message_id),
-          targetPlatform: 'vk',
-          targetId: post.post_id,
-          status: 'error',
-          errorMessage: safeError(error),
-        });
-      }
-    }
+    await handleMaxMessageSync(
+      { data: { chatId: publishChatId, mid: listing.max_message_id } },
+      ctx
+    );
   }
   return { ok: true };
 }
@@ -359,17 +349,6 @@ async function fetchMaxImage(url) {
   return { buffer: converted, mimeType: 'image/jpeg', filename: 'photo.jpg' };
 }
 
-async function maxMessageExists(config, mid) {
-  const url = `${new URL(config.messagesUrl).origin}/messages/${encodeURIComponent(mid)}`;
-  const response = await fetch(url, {
-    headers: { Authorization: config.botToken },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (response.status === 404) return false;
-  if (!response.ok) throw new Error(`MAX message check failed: ${response.status}`);
-  return true;
-}
-
 async function runWithConcurrency(items, concurrency, worker) {
   const queue = [...items];
   const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
@@ -401,12 +380,256 @@ async function deleteVkWallPostWithFallback(ctx, groupId, postId, credentials) {
   throw lastError || new Error('VK wall.delete failed');
 }
 
+function mirrorContentHash(content) {
+  return hashMirroredContent(content?.text || '', content?.images || []);
+}
+
+async function uploadMirrorImages(ctx, images, groupId, credentials, mid) {
+  const attachments = [];
+  for (const item of images || []) {
+    try {
+      const image = await fetchMaxImage(item?.url);
+      attachments.push(
+        await ctx.vk.uploadWallPhoto(
+          image.buffer,
+          image.mimeType,
+          image.filename,
+          groupId,
+          credentials.token
+        )
+      );
+    } catch (error) {
+      await recordSyncLog(ctx.pool, {
+        sourcePlatform: 'max',
+        sourceId: mid,
+        targetPlatform: 'vk',
+        status: 'error',
+        errorMessage: `channel image: ${safeError(error)}`,
+      }).catch(() => {});
+    }
+  }
+  return attachments;
+}
+
+async function createVkMirrorPost(ctx, { groupId, credentials, content, mid }) {
+  if (!credentials.token) throw new Error('VK user token is not configured');
+  const postToken = credentials.postToken || credentials.token;
+  if (!postToken) throw new Error('VK posting token is not configured');
+  const attachments = await uploadMirrorImages(ctx, content.images, groupId, credentials, mid);
+  const post = await ctx.vk.call(
+    'wall.post',
+    {
+      owner_id: -Number(groupId),
+      from_group: 1,
+      message: (content.text || '').slice(0, 4000) || ' ',
+      ...(attachments.length ? { attachments: attachments.join(',') } : {}),
+    },
+    postToken,
+    { rateLimitKey: groupId }
+  );
+  const postId = String(post?.post_id || '');
+  if (!postId) throw new Error('VK wall.post returned no post_id');
+  return postId;
+}
+
+async function replaceVkMirrorPost(ctx, { row, groupId, credentials, content }) {
+  const mid = String(row.source_message_id);
+  const oldPostId = String(row.target_message_id);
+  const newPostId = await createVkMirrorPost(ctx, { groupId, credentials, content, mid });
+  const hash = mirrorContentHash(content);
+
+  await ctx.pool.query(
+    `UPDATE synced_messages
+     SET target_message_id = $1, source_hash = $2, synced_at = NOW()
+     WHERE id = $3`,
+    [newPostId, hash, row.id]
+  );
+  await ctx.pool
+    .query('UPDATE listings SET vk_post_id = $1 WHERE max_message_id = $2 AND vk_post_id = $3', [
+      newPostId,
+      mid,
+      oldPostId,
+    ])
+    .catch(() => {});
+
+  try {
+    await deleteVkWallPostWithFallback(ctx, groupId, oldPostId, credentials);
+  } catch (error) {
+    await recordSyncLog(ctx.pool, {
+      sourcePlatform: 'max',
+      sourceId: mid,
+      targetPlatform: 'vk',
+      targetId: oldPostId,
+      status: 'error',
+      errorMessage: `mirror replace cleanup: ${safeError(error)}`,
+    }).catch(() => {});
+  }
+
+  await recordSyncLog(ctx.pool, {
+    sourcePlatform: 'max',
+    sourceId: mid,
+    targetPlatform: 'vk',
+    targetId: newPostId,
+    status: 'success',
+  });
+  return newPostId;
+}
+
+async function deleteVkMirrorRow(ctx, row) {
+  const groupId = String(row.target_chat_id);
+  let credentials = null;
+  try {
+    credentials = await resolveVkCredentials(ctx.pool, ctx.config, ctx.secrets, groupId);
+  } catch {
+    // Fall through to the error below.
+  }
+  try {
+    if (!credentials?.token && !credentials?.postToken) {
+      throw new Error('VK token is not configured for this community');
+    }
+    await deleteVkWallPostWithFallback(ctx, groupId, row.target_message_id, credentials);
+  } catch (error) {
+    await recordSyncLog(ctx.pool, {
+      sourcePlatform: 'max',
+      sourceId: row.source_message_id,
+      targetPlatform: 'vk',
+      targetId: row.target_message_id,
+      status: 'error',
+      errorMessage: `mirror delete vk: ${safeError(error)}`,
+    }).catch(() => {});
+    return false;
+  }
+  await ctx.pool.query('DELETE FROM synced_messages WHERE id = $1', [row.id]);
+  await ctx.pool
+    .query('UPDATE listings SET vk_post_id = NULL WHERE max_message_id = $1 AND vk_post_id = $2', [
+      row.source_message_id,
+      row.target_message_id,
+    ])
+    .catch(() => {});
+  return true;
+}
+
+async function handleMaxMessageSync(job, ctx) {
+  const { pool, config, secrets, vk } = ctx;
+  const chatId = String(job.data?.chatId || '');
+  const mid = String(job.data?.mid || '');
+  if (!chatId || !mid) return { skipped: 'invalid_data' };
+  if (!config.botToken) return { skipped: 'not_configured' };
+
+  const existing = await pool.query(
+    `SELECT id, source_message_id, source_chat_id, target_chat_id, target_message_id, source_hash
+     FROM synced_messages
+     WHERE source_platform = 'max' AND source_message_id = $1 AND source_chat_id = $2
+       AND target_platform = 'vk'`,
+    [mid, chatId]
+  );
+
+  const message = await getMaxMessage(mid, config.botToken, config.messagesUrl);
+  const content = message ? extractMirroredMessage(message) : null;
+  if (!content) {
+    let removed = 0;
+    for (const row of existing.rows) {
+      if (await deleteVkMirrorRow(ctx, row)) removed += 1;
+    }
+    return { removed, reason: message ? 'empty_content' : 'max_missing' };
+  }
+
+  const hash = mirrorContentHash(content);
+  const rules = await pool.query(
+    `SELECT r.* FROM sync_rules r
+     LEFT JOIN vk_groups g ON g.vk_group_id = r.vk_group_id
+     WHERE r.max_chat_id = $1 AND r.enabled = TRUE
+       AND r.direction IN ('max_to_vk', 'both')
+       AND COALESCE(g.enabled, TRUE)`,
+    [chatId]
+  );
+  if (!rules.rows.length) return { skipped: 'no_rules' };
+
+  let updated = 0;
+  let created = 0;
+  let unchanged = 0;
+  for (const rule of rules.rows) {
+    const groupId = String(rule.vk_group_id);
+    const prior = existing.rows.find((row) => String(row.target_chat_id) === groupId);
+    try {
+      const credentials = await resolveVkCredentials(pool, config, secrets, rule.vk_group_id);
+      if (prior) {
+        if (prior.source_hash === hash) {
+          unchanged += 1;
+          continue;
+        }
+        if (!prior.source_hash) {
+          if (!credentials.token) throw new Error('VK user token is not configured');
+          const current = await vk.call(
+            'wall.getById',
+            { posts: `-${groupId}_${prior.target_message_id}` },
+            credentials.token,
+            { skipRateLimit: true }
+          );
+          const item = (current.items || [])[0];
+          if (!item || item.is_deleted) {
+            unchanged += 1;
+            continue;
+          }
+          if (String(item.text || '').trim() === content.text.trim()) {
+            await pool.query('UPDATE synced_messages SET source_hash = $1 WHERE id = $2', [
+              hash,
+              prior.id,
+            ]);
+            unchanged += 1;
+            continue;
+          }
+        }
+        await replaceVkMirrorPost(ctx, { row: prior, groupId, credentials, content });
+        updated += 1;
+        continue;
+      }
+
+      const listing = await pool.query(
+        'SELECT 1 FROM listings WHERE max_message_id = $1 LIMIT 1',
+        [mid]
+      );
+      if (listing.rows.length) continue;
+
+      const postId = await createVkMirrorPost(ctx, { groupId, credentials, content, mid });
+      await pool.query(
+        `INSERT INTO synced_messages
+          (source_platform, source_message_id, source_chat_id, target_platform, target_message_id, target_chat_id, source_hash)
+         VALUES ('max', $1, $2, 'vk', $3, $4, $5)
+         ON CONFLICT (source_platform, source_message_id, source_chat_id, target_platform, target_chat_id) DO NOTHING`,
+        [mid, chatId, postId, groupId, hash]
+      );
+      await recordSyncLog(pool, {
+        ruleId: rule.id,
+        sourcePlatform: 'max',
+        sourceId: mid,
+        targetPlatform: 'vk',
+        targetId: postId,
+        status: 'success',
+      });
+      created += 1;
+    } catch (error) {
+      await recordSyncLog(pool, {
+        ruleId: rule.id,
+        sourcePlatform: 'max',
+        sourceId: mid,
+        targetPlatform: 'vk',
+        targetId: prior?.target_message_id || null,
+        status: 'error',
+        errorMessage: safeError(error),
+      }).catch(() => {});
+      throw error;
+    }
+  }
+  return { updated, created, unchanged };
+}
+
 async function handleReconcileMirror(ctx) {
   const { pool, config, secrets, vk } = ctx;
   const chatId = await getEffectivePublishChatId(pool, config);
   if (!chatId || !config.botToken) return { skipped: 'not_configured' };
   const rowsResult = await pool.query(
-    `SELECT source_message_id, target_chat_id, target_message_id
+    `SELECT id, source_message_id, target_chat_id, target_message_id, source_hash
      FROM synced_messages
      WHERE source_platform = 'max' AND source_chat_id = $1 AND target_platform = 'vk'
      ORDER BY synced_at DESC
@@ -414,7 +637,7 @@ async function handleReconcileMirror(ctx) {
     [chatId]
   );
   const rows = rowsResult.rows;
-  if (!rows.length) return { checked: 0, removedVk: 0, removedMax: 0 };
+  if (!rows.length) return { checked: 0, removedVk: 0, removedMax: 0, updatedVk: 0 };
 
   const byGroup = new Map();
   for (const row of rows) {
@@ -425,6 +648,7 @@ async function handleReconcileMirror(ctx) {
 
   let removedVk = 0;
   let removedMax = 0;
+  let updatedVk = 0;
   for (const [groupId, groupRows] of byGroup.entries()) {
     let credentials;
     try {
@@ -443,30 +667,37 @@ async function handleReconcileMirror(ctx) {
         credentials.token,
         { skipRateLimit: true }
       );
-      present = new Set(
+      present = new Map(
         (result.items || [])
           .filter((item) => !item.is_deleted)
-          .map((item) => String(item.id))
+          .map((item) => [String(item.id), item])
       );
     } catch {
       continue;
     }
 
-    const maxExistence = new Map();
-    const vkExistingRows = groupRows.filter((row) => present.has(String(row.target_message_id)));
-    await runWithConcurrency(vkExistingRows, 8, async (row) => {
+    const maxState = new Map();
+    await runWithConcurrency(groupRows, 8, async (row) => {
       try {
-        maxExistence.set(
+        const message = await getMaxMessage(
           row.source_message_id,
-          await maxMessageExists(config, row.source_message_id)
+          config.botToken,
+          config.messagesUrl
         );
+        if (!message) {
+          maxState.set(row.source_message_id, { exists: false, content: null });
+          return;
+        }
+        const content = extractMirroredMessage(message);
+        maxState.set(row.source_message_id, { exists: true, content });
       } catch {
         // Unknown state: leave the pair untouched until the next reconciliation.
       }
     });
 
     for (const row of groupRows) {
-      const vkDeleted = !present.has(String(row.target_message_id));
+      const vkItem = present.get(String(row.target_message_id));
+      const vkDeleted = !vkItem;
       if (vkDeleted) {
         try {
           await deleteMaxMessage(row.source_message_id, config.botToken, config.messagesUrl);
@@ -489,29 +720,69 @@ async function handleReconcileMirror(ctx) {
         continue;
       }
 
-      if (maxExistence.get(row.source_message_id) !== false) continue;
-      try {
-        await deleteVkWallPostWithFallback(ctx, groupId, row.target_message_id, credentials);
-        await pool.query(
-          `DELETE FROM synced_messages
-           WHERE source_platform = 'max' AND source_message_id = $1 AND source_chat_id = $2
-             AND target_platform = 'vk' AND target_chat_id = $3`,
-          [row.source_message_id, chatId, groupId]
-        );
-        removedVk += 1;
-      } catch (error) {
-        await recordSyncLog(pool, {
-          sourcePlatform: 'max',
-          sourceId: row.source_message_id,
-          targetPlatform: 'vk',
-          targetId: row.target_message_id,
-          status: 'error',
-          errorMessage: `mirror delete vk: ${safeError(error)}`,
-        }).catch(() => {});
+      const state = maxState.get(row.source_message_id);
+      if (!state) continue;
+
+      if (!state.exists || !state.content) {
+        try {
+          await deleteVkWallPostWithFallback(ctx, groupId, row.target_message_id, credentials);
+          await pool.query(
+            `DELETE FROM synced_messages
+             WHERE source_platform = 'max' AND source_message_id = $1 AND source_chat_id = $2
+               AND target_platform = 'vk' AND target_chat_id = $3`,
+            [row.source_message_id, chatId, groupId]
+          );
+          await pool.query(
+            'UPDATE listings SET vk_post_id = NULL WHERE max_message_id = $1 AND vk_post_id = $2',
+            [row.source_message_id, row.target_message_id]
+          ).catch(() => {});
+          removedVk += 1;
+        } catch (error) {
+          await recordSyncLog(pool, {
+            sourcePlatform: 'max',
+            sourceId: row.source_message_id,
+            targetPlatform: 'vk',
+            targetId: row.target_message_id,
+            status: 'error',
+            errorMessage: `mirror delete vk: ${safeError(error)}`,
+          }).catch(() => {});
+        }
+        continue;
+      }
+
+      const hash = mirrorContentHash(state.content);
+      const vkText = String(vkItem.text || '').trim();
+      const hashChanged = Boolean(row.source_hash) && row.source_hash !== hash;
+      if (vkText !== state.content.text.trim() || hashChanged) {
+        try {
+          await replaceVkMirrorPost(ctx, {
+            row,
+            groupId,
+            credentials,
+            content: state.content,
+          });
+          updatedVk += 1;
+        } catch (error) {
+          await recordSyncLog(pool, {
+            sourcePlatform: 'max',
+            sourceId: row.source_message_id,
+            targetPlatform: 'vk',
+            targetId: row.target_message_id,
+            status: 'error',
+            errorMessage: `mirror update vk: ${safeError(error)}`,
+          }).catch(() => {});
+        }
+        continue;
+      }
+
+      if (!row.source_hash) {
+        await pool
+          .query('UPDATE synced_messages SET source_hash = $1 WHERE id = $2', [hash, row.id])
+          .catch(() => {});
       }
     }
   }
-  return { checked: rows.length, removedVk, removedMax };
+  return { checked: rows.length, removedVk, removedMax, updatedVk };
 }
 
 async function handlePollMaxChannel(ctx) {
@@ -538,18 +809,31 @@ async function handlePollMaxChannel(ctx) {
   );
   const known = new Set(listed.rows.map((row) => row.max_message_id));
   const syncedResult = await pool.query(
-    `SELECT source_message_id AS mid FROM synced_messages
-     WHERE source_platform = 'max' AND source_message_id = ANY($1::text[])
-     UNION
-     SELECT target_message_id AS mid FROM synced_messages
-     WHERE target_platform = 'max' AND target_message_id = ANY($1::text[])`,
+    `SELECT source_message_id AS mid, source_hash FROM synced_messages
+     WHERE source_platform = 'max' AND target_platform = 'vk' AND source_message_id = ANY($1::text[])`,
     [mids]
   );
-  const synced = new Set(syncedResult.rows.map((row) => row.mid));
+  const vkOriginResult = await pool.query(
+    `SELECT target_message_id AS mid FROM synced_messages
+     WHERE source_platform = 'vk' AND target_platform = 'max' AND target_message_id = ANY($1::text[])`,
+    [mids]
+  );
+  const synced = new Map(syncedResult.rows.map((row) => [row.mid, row.source_hash]));
+  const vkOrigin = new Set(vkOriginResult.rows.map((row) => row.mid));
 
   let enqueued = 0;
+  let updated = 0;
   for (const post of posts) {
-    if (known.has(post.mid) || synced.has(post.mid)) continue;
+    if (vkOrigin.has(post.mid)) continue;
+    if (synced.has(post.mid)) {
+      const hash = hashMirroredContent(post.text, post.images);
+      if (synced.get(post.mid) && synced.get(post.mid) !== hash) {
+        await enqueueMaxMessageSync(queue, { chatId: publishChatId, mid: post.mid });
+        updated += 1;
+      }
+      continue;
+    }
+    if (known.has(post.mid)) continue;
     await enqueueMaxChannelToVk(queue, {
       chatId: publishChatId,
       mid: post.mid,
@@ -558,11 +842,11 @@ async function handlePollMaxChannel(ctx) {
     });
     enqueued += 1;
   }
-  return { checked: messages.length, enqueued };
+  return { checked: messages.length, enqueued, updated };
 }
 
 async function handleMaxChannelToVk(job, ctx) {
-  const { pool, config, secrets, vk } = ctx;
+  const { pool, config, secrets } = ctx;
   const chatId = String(job.data?.chatId || '');
   const mid = String(job.data?.mid || '');
   const text = formatMirroredChannelText(String(job.data?.text || '')).slice(0, 4000);
@@ -580,65 +864,34 @@ async function handleMaxChannelToVk(job, ctx) {
   );
   if (!rules.rows.length) return { skipped: 'no_rules' };
 
-  const images = [];
-  for (const item of rawImages) {
-    try {
-      images.push(await fetchMaxImage(item?.url));
-    } catch (error) {
-      await recordSyncLog(pool, {
-        sourcePlatform: 'max',
-        sourceId: mid,
-        targetPlatform: 'vk',
-        status: 'error',
-        errorMessage: `channel image: ${safeError(error)}`,
-      }).catch(() => {});
-    }
-  }
+  const content = {
+    text,
+    images: rawImages.map((item) => ({
+      url: String(item?.url || ''),
+      photoId: item?.photoId ?? null,
+    })),
+  };
+  const hash = mirrorContentHash(content);
 
   let posted = 0;
   for (const rule of rules.rows) {
+    const groupId = String(rule.vk_group_id);
     const prior = await pool.query(
       `SELECT target_message_id FROM synced_messages
        WHERE source_platform = 'max' AND source_message_id = $1
          AND source_chat_id = $2 AND target_platform = 'vk' AND target_chat_id = $3`,
-      [mid, chatId, String(rule.vk_group_id)]
+      [mid, chatId, groupId]
     );
     if (prior.rows.length) continue;
     try {
       const credentials = await resolveVkCredentials(pool, config, secrets, rule.vk_group_id);
-      if (!credentials.token) throw new Error('VK user token is not configured');
-      if (!credentials.postToken) throw new Error('VK posting token is not configured');
-      const attachments = [];
-      for (const image of images) {
-        attachments.push(
-          await vk.uploadWallPhoto(
-            image.buffer,
-            image.mimeType,
-            image.filename,
-            rule.vk_group_id,
-            credentials.token
-          )
-        );
-      }
-      const post = await vk.call(
-        'wall.post',
-        {
-          owner_id: -Number(rule.vk_group_id),
-          from_group: 1,
-          message: text || ' ',
-          ...(attachments.length ? { attachments: attachments.join(',') } : {}),
-        },
-        credentials.postToken,
-        { rateLimitKey: rule.vk_group_id }
-      );
-      const postId = String(post?.post_id || '');
-      if (!postId) throw new Error('VK wall.post returned no post_id');
+      const postId = await createVkMirrorPost(ctx, { groupId, credentials, content, mid });
       await pool.query(
         `INSERT INTO synced_messages
-          (source_platform, source_message_id, source_chat_id, target_platform, target_message_id, target_chat_id)
-         VALUES ('max', $1, $2, 'vk', $3, $4)
+          (source_platform, source_message_id, source_chat_id, target_platform, target_message_id, target_chat_id, source_hash)
+         VALUES ('max', $1, $2, 'vk', $3, $4, $5)
          ON CONFLICT (source_platform, source_message_id, source_chat_id, target_platform, target_chat_id) DO NOTHING`,
-        [mid, chatId, postId, String(rule.vk_group_id)]
+        [mid, chatId, postId, groupId, hash]
       );
       await recordSyncLog(pool, {
         ruleId: rule.id,
@@ -661,7 +914,7 @@ async function handleMaxChannelToVk(job, ctx) {
       throw error;
     }
   }
-  return { posted, images: images.length };
+  return { posted, images: content.images.length };
 }
 
 async function cleanupMedia(ctx) {
@@ -716,6 +969,7 @@ export function createJobHandlers(ctx) {
     [JOB_NAMES.publishListing]: (job) => publishListingJob({ listingId: job.data.listingId, ctx, job }),
     [JOB_NAMES.maxToVk]: (job) => handleMaxToVk(job, ctx),
     [JOB_NAMES.maxChannelToVk]: (job) => handleMaxChannelToVk(job, ctx),
+    [JOB_NAMES.maxMessageSync]: (job) => handleMaxMessageSync(job, ctx),
     [JOB_NAMES.pollMaxChannel]: () => handlePollMaxChannel(ctx),
     [JOB_NAMES.reconcileMirror]: () => handleReconcileMirror(ctx),
     [JOB_NAMES.vkToMax]: (job) => handleVkToMax(job, ctx),

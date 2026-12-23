@@ -2,7 +2,7 @@ import { secureStringEqual } from '../auth.js';
 import { extractMirroredMessage } from '../channel-mirror.js';
 import { getMaxChat } from '../max.js';
 import { createSlidingWindowLimiter } from '../rate-limiter.js';
-import { enqueueMaxChannelToVk } from '../queue.js';
+import { enqueueMaxChannelToVk, enqueueMaxMessageSync } from '../queue.js';
 import { getEffectivePublishChatId, normalizeMaxChatType, recordMaxChat } from '../settings.js';
 
 const MAX_CHAT_ID_PATTERN = /^-?\d{1,30}$/;
@@ -18,6 +18,26 @@ export function extractMaxChannelPost(update) {
   const content = extractMirroredMessage(message);
   if (!content) return null;
   return { chatId, ...content };
+}
+
+export function extractMaxChannelMutation(update) {
+  if (!update || typeof update !== 'object') return null;
+  const updateType = update.update_type;
+  if (updateType !== 'message_edited' && updateType !== 'message_removed') return null;
+  const message = update.message && typeof update.message === 'object' ? update.message : {};
+  const rawChatId = message.recipient?.chat_id ?? update.chat_id;
+  if (rawChatId === undefined || rawChatId === null) return null;
+  const chatId = String(rawChatId).trim();
+  if (!MAX_CHAT_ID_PATTERN.test(chatId)) return null;
+  const rawMid =
+    updateType === 'message_edited'
+      ? message.body?.mid
+      : typeof update.message_id === 'string'
+        ? update.message_id
+        : update.message_id?.mid;
+  const mid = rawMid === undefined || rawMid === null ? '' : String(rawMid).trim();
+  if (!mid) return null;
+  return { chatId, mid };
 }
 
 export function extractMaxUpdateChat(update) {
@@ -84,6 +104,22 @@ export function registerMaxWebhookRoutes(app, ctx) {
             title: info.title,
             updateType: chat.updateType,
           }).catch(() => {});
+        }
+      }
+    }
+
+    const mutation = extractMaxChannelMutation(update);
+    if (mutation && ctx.queue) {
+      const publishChatId = await getEffectivePublishChatId(pool, config);
+      if (publishChatId && mutation.chatId === String(publishChatId)) {
+        const vkOrigin = await pool.query(
+          `SELECT 1 FROM synced_messages
+           WHERE source_platform = 'vk' AND target_platform = 'max' AND target_message_id = $1
+           LIMIT 1`,
+          [mutation.mid]
+        );
+        if (!vkOrigin.rows.length) {
+          await enqueueMaxMessageSync(ctx.queue, mutation);
         }
       }
     }

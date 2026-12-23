@@ -1,3 +1,16 @@
+import crypto from 'node:crypto';
+
+export function hashMirroredContent(text, images = []) {
+  const normalizedText = typeof text === 'string' ? text.trim() : '';
+  const urls = Array.isArray(images)
+    ? images.map((item) => (typeof item?.url === 'string' ? item.url : '')).join('\n')
+    : '';
+  return crypto
+    .createHash('sha256')
+    .update(`${normalizedText}\n---\n${urls}`)
+    .digest('hex');
+}
+
 export function formatMirroredChannelText(text) {
   const raw = typeof text === 'string' ? text : '';
   const lines = raw.split('\n');
