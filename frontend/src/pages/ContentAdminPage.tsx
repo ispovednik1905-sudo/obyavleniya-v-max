@@ -44,6 +44,18 @@ type SettingsForm = {
   dailyCap: string;
   imageSize: string;
   useFewshot: boolean;
+  audienceProfile: string;
+  webAnalysisEnabled: boolean;
+  visionModel: string;
+  searchQueryTemplate: string;
+  artDirectorSystemPrompt: string;
+  artDirectorUserTemplate: string;
+  imagePromptSuffix: string;
+  imageTextTemplate: string;
+  imageNoTextTemplate: string;
+  visionCheckPrompt: string;
+  imageCorrectionTemplate: string;
+  paletteCorrectionPrompt: string;
   planModel: string;
   textModel: string;
   imageModel: string;
@@ -92,6 +104,18 @@ function channelToForm(channel: ContentChannel): SettingsForm {
     dailyCap: String(channel.dailyCap),
     imageSize: channel.imageSize,
     useFewshot: channel.useFewshot,
+    audienceProfile: channel.audienceProfile,
+    webAnalysisEnabled: channel.webAnalysisEnabled,
+    visionModel: channel.visionModel,
+    searchQueryTemplate: channel.searchQueryTemplate,
+    artDirectorSystemPrompt: channel.artDirectorSystemPrompt,
+    artDirectorUserTemplate: channel.artDirectorUserTemplate,
+    imagePromptSuffix: channel.imagePromptSuffix,
+    imageTextTemplate: channel.imageTextTemplate,
+    imageNoTextTemplate: channel.imageNoTextTemplate,
+    visionCheckPrompt: channel.visionCheckPrompt,
+    imageCorrectionTemplate: channel.imageCorrectionTemplate,
+    paletteCorrectionPrompt: channel.paletteCorrectionPrompt,
     planModel: channel.planModel,
     textModel: channel.textModel,
     imageModel: channel.imageModel,
@@ -128,6 +152,18 @@ function formToPatch(form: SettingsForm) {
     dailyCap: Number(form.dailyCap),
     imageSize: form.imageSize.trim(),
     useFewshot: form.useFewshot,
+    audienceProfile: form.audienceProfile,
+    webAnalysisEnabled: form.webAnalysisEnabled,
+    visionModel: form.visionModel.trim(),
+    searchQueryTemplate: form.searchQueryTemplate,
+    artDirectorSystemPrompt: form.artDirectorSystemPrompt,
+    artDirectorUserTemplate: form.artDirectorUserTemplate,
+    imagePromptSuffix: form.imagePromptSuffix,
+    imageTextTemplate: form.imageTextTemplate,
+    imageNoTextTemplate: form.imageNoTextTemplate,
+    visionCheckPrompt: form.visionCheckPrompt,
+    imageCorrectionTemplate: form.imageCorrectionTemplate,
+    paletteCorrectionPrompt: form.paletteCorrectionPrompt,
     planModel: form.planModel.trim(),
     textModel: form.textModel.trim(),
     imageModel: form.imageModel.trim(),
@@ -1093,7 +1129,32 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
               />
               {t('content.settings.useFewshot')}
             </label>
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.webAnalysisEnabled}
+                onChange={(event) => updateSettings('webAnalysisEnabled', event.target.checked)}
+              />
+              {t('content.settings.webAnalysis')}
+            </label>
+            <label>
+              {t('content.settings.searchQueryTemplate')}
+              <input
+                value={settingsForm.searchQueryTemplate}
+                onChange={(event) => updateSettings('searchQueryTemplate', event.target.value)}
+              />
+            </label>
           </div>
+
+          <h3>{t('content.settings.audience')}</h3>
+          <label>
+            {t('content.settings.audienceProfile')}
+            <textarea
+              rows={4}
+              value={settingsForm.audienceProfile}
+              onChange={(event) => updateSettings('audienceProfile', event.target.value)}
+            />
+          </label>
 
           <h3>{t('content.settings.models')}</h3>
           <div className="content-grid">
@@ -1119,6 +1180,14 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 value={settingsForm.imageModel}
                 placeholder={provider?.models.image || ''}
                 onChange={(event) => updateSettings('imageModel', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.visionModel')}
+              <input
+                value={settingsForm.visionModel}
+                placeholder="google/gemini-3.1-flash-lite"
+                onChange={(event) => updateSettings('visionModel', event.target.value)}
               />
             </label>
           </div>
@@ -1202,6 +1271,76 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
               <input
                 value={settingsForm.schemeLabelsText}
                 onChange={(event) => updateSettings('schemeLabelsText', event.target.value)}
+              />
+            </label>
+          </div>
+
+          <h3>{t('content.settings.artDirector')}</h3>
+          <label>
+            {t('content.settings.artDirectorSystemPrompt')}
+            <textarea
+              rows={7}
+              value={settingsForm.artDirectorSystemPrompt}
+              onChange={(event) => updateSettings('artDirectorSystemPrompt', event.target.value)}
+            />
+          </label>
+          <label>
+            {t('content.settings.artDirectorUserTemplate')}
+            <textarea
+              rows={4}
+              value={settingsForm.artDirectorUserTemplate}
+              onChange={(event) => updateSettings('artDirectorUserTemplate', event.target.value)}
+            />
+          </label>
+          <label>
+            {t('content.settings.imagePromptSuffix')}
+            <textarea
+              rows={2}
+              value={settingsForm.imagePromptSuffix}
+              onChange={(event) => updateSettings('imagePromptSuffix', event.target.value)}
+            />
+          </label>
+          <div className="content-grid">
+            <label>
+              {t('content.settings.imageTextTemplate')}
+              <textarea
+                rows={2}
+                value={settingsForm.imageTextTemplate}
+                onChange={(event) => updateSettings('imageTextTemplate', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.imageNoTextTemplate')}
+              <textarea
+                rows={2}
+                value={settingsForm.imageNoTextTemplate}
+                onChange={(event) => updateSettings('imageNoTextTemplate', event.target.value)}
+              />
+            </label>
+          </div>
+          <label>
+            {t('content.settings.visionCheckPrompt')}
+            <textarea
+              rows={6}
+              value={settingsForm.visionCheckPrompt}
+              onChange={(event) => updateSettings('visionCheckPrompt', event.target.value)}
+            />
+          </label>
+          <div className="content-grid">
+            <label>
+              {t('content.settings.imageCorrectionTemplate')}
+              <textarea
+                rows={2}
+                value={settingsForm.imageCorrectionTemplate}
+                onChange={(event) => updateSettings('imageCorrectionTemplate', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.paletteCorrectionPrompt')}
+              <textarea
+                rows={2}
+                value={settingsForm.paletteCorrectionPrompt}
+                onChange={(event) => updateSettings('paletteCorrectionPrompt', event.target.value)}
               />
             </label>
           </div>

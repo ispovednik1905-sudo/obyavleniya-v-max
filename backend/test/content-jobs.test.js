@@ -168,7 +168,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   await fs.access(readyPost.media_path);
   assert.equal(Number(readyPost.media_width), 1024);
   assert.equal(Number(readyPost.media_height), 1536);
-  assert.equal(readyPost.image_prompt, 'art prompt');
+  assert.match(readyPost.image_prompt, /art prompt/);
   assert.equal(imageCalls[0].referenceImages.length, 4);
   assert.equal(imageCalls[0].size, '1024x1536');
 
@@ -232,4 +232,177 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   assert.equal(usageMap.plan, 1);
   assert.ok(usageMap.text >= 2);
   assert.ok(usageMap.image >= 1);
+});
+
+test('content jobs: art direction, web research, vision QA retry and image metadata', { skip }, async (t) => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const mediaDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'obyavleniya-content-diversity-'));
+  const config = testConfig({
+    DATABASE_URL: databaseUrl,
+    MEDIA_DIRECTORY: mediaDirectory,
+    MAX_MESSAGES_URL: 'https://platform.example/messages',
+    MAX_UPLOAD_URL: 'https://platform.example/uploads?type=image',
+    PLUSVIBE_VISION_MODEL: 'google/gemini-3.1-flash-lite',
+  });
+  const storage = createMediaStorage({ config });
+  await storage.ensureDirectories();
+  const cover = await sharp({
+    create: { width: 1408, height: 768, channels: 3, background: { r: 160, g: 90, b: 40 } },
+  })
+    .png()
+    .toBuffer();
+  const calls = {
+    chat: [],
+    image: [],
+    search: [],
+    vision: [],
+  };
+  const plusvibe = {
+    configured: true,
+    async searchWeb(query) {
+      calls.search.push(query);
+      return {
+        results: [
+          { title: 'Trend 1', url: 'https://example.test/1', snippet: 'Snippet 1' },
+          { title: 'Trend 2', url: 'https://example.test/2', snippet: 'Snippet 2' },
+        ],
+        costRub: 0.13,
+      };
+    },
+    async chatJson({ messages }) {
+      calls.chat.push(messages[0]?.content);
+      if (messages[0]?.content === 'ART') {
+        return {
+          obj: {
+            subject: 'Команда обсуждает агента',
+            people_count: 2,
+            people: ['мужчина 35 лет, инженер', 'девочка 9 лет'],
+            scene: 'офис',
+            palette: 'тёплая терракотовая',
+            dominant_colors: ['#b05a28', '#f2d0a4'],
+            text_on_image: 'Пять приёмов для агента',
+            prompt: 'ART PROMPT: мужчина и девочка в офисе',
+          },
+          usage: { prompt_tokens: 100, completion_tokens: 80 },
+          costRub: 0.02,
+        };
+      }
+      return {
+        obj: { title: 'Generated title', text: 'B'.repeat(520), image_prompt: 'art hint' },
+        usage: { prompt_tokens: 20, completion_tokens: 10 },
+        costRub: 0.01,
+      };
+    },
+    async generateImage(args) {
+      calls.image.push(args);
+      return { buffer: cover, mimeType: 'image/png', costRub: 2.1 };
+    },
+    async visionJson(args) {
+      calls.vision.push(args);
+      const index = calls.vision.length;
+      if (index === 1) {
+        return {
+          obj: { matches: false, issues: ['не тот типаж людей'], people_count: 1 },
+          usage: { prompt_tokens: 50, completion_tokens: 20 },
+          costRub: 0.01,
+        };
+      }
+      return {
+        obj: {
+          matches: true,
+          issues: [],
+          people_count: 2,
+          text_detected: true,
+          text_readable: true,
+          text_content: 'Пять приёмов для агента',
+        },
+        usage: { prompt_tokens: 50, completion_tokens: 20 },
+        costRub: 0.01,
+      };
+    },
+  };
+  const ctx = { pool, config, storage, plusvibe, queue: null };
+  let channelId = null;
+
+  await t.after(async () => {
+    if (channelId) {
+      await pool.query('DELETE FROM content_usage WHERE channel_id = $1', [channelId]).catch(() => {});
+      await pool.query('DELETE FROM content_channels WHERE id = $1', [channelId]).catch(() => {});
+    }
+    await pool.end();
+    await fs.rm(mediaDirectory, { recursive: true, force: true }).catch(() => {});
+  });
+
+  const inserted = await pool.query(
+    `INSERT INTO content_channels
+       (title, max_chat_id, link, enabled, timezone, schedule_days, schedule_times,
+        posts_per_month, daily_cap, image_size, use_fewshot, web_analysis_enabled,
+        audience_profile, search_query_template, art_director_system_prompt,
+        art_director_user_template, post_system_prompt, post_user_template,
+        image_style_prompt, image_prompt_template, image_prompt_suffix,
+        image_text_template, image_no_text_template, vision_check_prompt,
+        image_correction_template, palette_correction_prompt, retry_delays, max_attempts)
+     VALUES ('Diversity channel', '-999000333', 'https://max.ru/diversity', TRUE, 'Asia/Krasnoyarsk',
+             ARRAY[1,2,3,4,5,6,7]::SMALLINT[], ARRAY['10:00']::TEXT[],
+             10, 1, '1792x1024', TRUE, TRUE,
+             'Test audience profile', 'Q {{topic}}', 'ART',
+             'ARTUSER {{topic}} {{title}} {{text}} {{audience_profile}} {{web_research}} {{history}} {{image_size}} {{image_hint}}',
+             'POST', 'POST {{topic}}',
+             'STYLE', 'TEMPLATE {{style}} {{topic}} {{image_prompt}}', 'SUFFIX {{style}}',
+             'TEXT {{text}}', 'NOTEXT', 'VISION {{expected}}',
+             'FIX {{issues}}', 'PALETTE_FIX', '60,300', 2)
+     RETURNING id`
+  );
+  channelId = Number(inserted.rows[0].id);
+  const postResult = await pool.query(
+    `INSERT INTO content_posts (channel_id, month, publish_at, topic, ctype, status, text, version)
+     VALUES ($1, '2099-04', NOW() + INTERVAL '2 days', 'Тема про агентов', 'post', 'planned', '', 1)
+     RETURNING id`,
+    [channelId]
+  );
+  const postId = Number(postResult.rows[0].id);
+
+  const generated = await runContentGenerate(ctx, { postId });
+  assert.equal(generated.ok, true);
+  assert.equal(calls.search.length, 1);
+  assert.match(calls.search[0], /Q Тема про агентов/);
+  assert.equal(calls.image.length, 2);
+  assert.equal(calls.image[0].size, '1792x1024');
+  assert.equal(calls.image[0].referenceImages.length, 4);
+  assert.match(calls.image[0].prompt, /ART PROMPT/);
+  assert.match(calls.image[0].prompt, /TEXT Пять приёмов для агента/);
+  assert.match(calls.image[0].prompt, /SUFFIX STYLE/);
+  assert.match(calls.image[1].prompt, /FIX не тот типаж людей/);
+  assert.equal(calls.vision.length, 2);
+  assert.match(calls.vision[0].prompt, /VISION /);
+  assert.match(calls.vision[0].prompt, /"people_count":2/);
+  assert.equal(calls.vision[0].model, 'google/gemini-3.1-flash-lite');
+  assert.equal(calls.chat.filter((content) => content === 'ART').length, 1);
+
+  const saved = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [postId])).rows[0];
+  assert.equal(saved.status, 'ready');
+  assert.equal(saved.text, 'B'.repeat(520));
+  assert.equal(saved.image_text, 'Пять приёмов для агента');
+  assert.equal(saved.image_meta.art.peopleCount, 2);
+  assert.deepEqual(saved.image_meta.art.people, ['мужчина 35 лет, инженер', 'девочка 9 лет']);
+  assert.equal(saved.image_meta.art.textOnImage, 'Пять приёмов для агента');
+  assert.equal(saved.image_meta.vision.matches, true);
+  assert.equal(saved.image_meta.attempts, 2);
+  assert.equal(saved.media_width, 1408);
+  assert.equal(saved.media_height, 768);
+  assert.ok(Array.isArray(saved.image_meta.colorMean));
+
+  const research = await pool.query('SELECT * FROM content_research WHERE channel_id = $1', [channelId]);
+  assert.equal(research.rows.length, 1);
+  assert.match(research.rows[0].summary, /Trend 1/);
+
+  const usage = await pool.query(
+    'SELECT kind, COUNT(*)::int AS count FROM content_usage WHERE channel_id = $1 GROUP BY kind',
+    [channelId]
+  );
+  const usageMap = Object.fromEntries(usage.rows.map((row) => [row.kind, row.count]));
+  assert.equal(usageMap.search, 1);
+  assert.equal(usageMap.vision, 2);
+  assert.equal(usageMap.image, 2);
+  assert.ok(usageMap.text >= 2);
 });

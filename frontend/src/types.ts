@@ -179,6 +179,18 @@ export type ContentChannel = {
   dailyCap: number;
   imageSize: string;
   useFewshot: boolean;
+  audienceProfile: string;
+  webAnalysisEnabled: boolean;
+  visionModel: string;
+  searchQueryTemplate: string;
+  artDirectorSystemPrompt: string;
+  artDirectorUserTemplate: string;
+  imagePromptSuffix: string;
+  imageTextTemplate: string;
+  imageNoTextTemplate: string;
+  visionCheckPrompt: string;
+  imageCorrectionTemplate: string;
+  paletteCorrectionPrompt: string;
   planModel: string;
   textModel: string;
   imageModel: string;

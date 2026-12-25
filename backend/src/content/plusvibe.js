@@ -347,11 +347,70 @@ export function createPlusVibeClient({ config, fetchImpl = fetch, sleep = defaul
     return { balance: data?.balance ?? data?.amount ?? null, raw: data };
   }
 
+  async function searchWeb(query, { num = 5, region = 'ru' } = {}) {
+    const { data, costRub } = await call(`${origin}/api/search`, {
+      method: 'POST',
+      timeoutMs: 30_000,
+      retry: true,
+      body: { query: String(query || '').slice(0, 1000), num, region },
+    });
+    if (data?.ok === false) {
+      throw new PlusVibeError('content.search_failed', 502, data?.message || 'Search failed');
+    }
+    const results = Array.isArray(data?.results)
+      ? data.results.map((item) => ({
+          title: String(item?.title || ''),
+          url: String(item?.url || ''),
+          snippet: String(item?.snippet || ''),
+        }))
+      : [];
+    const rawCost = data?.cost_rub ?? costRub;
+    const totalCost = rawCost === undefined || rawCost === null ? null : Number(rawCost);
+    return { results, costRub: Number.isFinite(totalCost) ? totalCost : null };
+  }
+
+  async function visionJson({ model, prompt, image, maxTokens = 600, timeoutMs = CHAT_TIMEOUT_MS } = {}) {
+    const mimeType = image?.mimeType || 'image/jpeg';
+    const dataUri = `data:${mimeType};base64,${Buffer.from(image?.buffer || []).toString('base64')}`;
+    const { data, costRub } = await call('/chat/completions', {
+      method: 'POST',
+      timeoutMs,
+      retry: true,
+      body: {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUri } },
+            ],
+          },
+        ],
+        temperature: 0,
+        max_tokens: maxTokens,
+      },
+    });
+    const content = extractContentText(data?.choices?.[0]?.message?.content);
+    const obj = parseJsonContent(content);
+    const usage = data?.usage && typeof data.usage === 'object' ? data.usage : {};
+    return {
+      obj,
+      usage: {
+        prompt_tokens: Number(usage.prompt_tokens) || 0,
+        completion_tokens: Number(usage.completion_tokens) || 0,
+      },
+      costRub,
+    };
+  }
+
   return {
     configured,
     baseUrl,
     chatJson,
     generateImage,
     getBalance,
+    searchWeb,
+    visionJson,
   };
 }

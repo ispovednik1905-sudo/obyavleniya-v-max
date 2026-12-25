@@ -37,6 +37,18 @@ const CHANNEL_FIELD_MAP = {
   dailyCap: 'daily_cap',
   imageSize: 'image_size',
   useFewshot: 'use_fewshot',
+  audienceProfile: 'audience_profile',
+  webAnalysisEnabled: 'web_analysis_enabled',
+  visionModel: 'vision_model',
+  searchQueryTemplate: 'search_query_template',
+  artDirectorSystemPrompt: 'art_director_system_prompt',
+  artDirectorUserTemplate: 'art_director_user_template',
+  imagePromptSuffix: 'image_prompt_suffix',
+  imageTextTemplate: 'image_text_template',
+  imageNoTextTemplate: 'image_no_text_template',
+  visionCheckPrompt: 'vision_check_prompt',
+  imageCorrectionTemplate: 'image_correction_template',
+  paletteCorrectionPrompt: 'palette_correction_prompt',
   planModel: 'plan_model',
   textModel: 'text_model',
   imageModel: 'image_model',
@@ -70,6 +82,18 @@ function channelResponse(row) {
     dailyCap: Number(row.daily_cap),
     imageSize: row.image_size,
     useFewshot: row.use_fewshot !== false,
+    audienceProfile: row.audience_profile || '',
+    webAnalysisEnabled: row.web_analysis_enabled !== false,
+    visionModel: row.vision_model || '',
+    searchQueryTemplate: row.search_query_template || '',
+    artDirectorSystemPrompt: row.art_director_system_prompt || '',
+    artDirectorUserTemplate: row.art_director_user_template || '',
+    imagePromptSuffix: row.image_prompt_suffix || '',
+    imageTextTemplate: row.image_text_template || '',
+    imageNoTextTemplate: row.image_no_text_template || '',
+    visionCheckPrompt: row.vision_check_prompt || '',
+    imageCorrectionTemplate: row.image_correction_template || '',
+    paletteCorrectionPrompt: row.palette_correction_prompt || '',
     planModel: row.plan_model || '',
     textModel: row.text_model || '',
     imageModel: row.image_model || '',
@@ -230,8 +254,20 @@ export function registerContentRoutes(app, ctx) {
     add('schedule_times', pick('scheduleTimes', base.schedule_times || ['10:00', '14:00', '20:00']));
     add('posts_per_month', pick('postsPerMonth', base.posts_per_month ?? 90));
     add('daily_cap', pick('dailyCap', base.daily_cap ?? 3));
-    add('image_size', pick('imageSize', base.image_size || '1024x1536'));
+    add('image_size', pick('imageSize', base.image_size || '1792x1024'));
     add('use_fewshot', pick('useFewshot', base.use_fewshot ?? true));
+    add('audience_profile', pick('audienceProfile', base.audience_profile || ''));
+    add('web_analysis_enabled', pick('webAnalysisEnabled', base.web_analysis_enabled ?? true));
+    add('vision_model', pick('visionModel', base.vision_model || ''));
+    add('search_query_template', pick('searchQueryTemplate', base.search_query_template || ''));
+    add('art_director_system_prompt', pick('artDirectorSystemPrompt', base.art_director_system_prompt || ''));
+    add('art_director_user_template', pick('artDirectorUserTemplate', base.art_director_user_template || ''));
+    add('image_prompt_suffix', pick('imagePromptSuffix', base.image_prompt_suffix || ''));
+    add('image_text_template', pick('imageTextTemplate', base.image_text_template || ''));
+    add('image_no_text_template', pick('imageNoTextTemplate', base.image_no_text_template || ''));
+    add('vision_check_prompt', pick('visionCheckPrompt', base.vision_check_prompt || ''));
+    add('image_correction_template', pick('imageCorrectionTemplate', base.image_correction_template || ''));
+    add('palette_correction_prompt', pick('paletteCorrectionPrompt', base.palette_correction_prompt || ''));
     add('plan_model', pick('planModel', base.plan_model || ''));
     add('text_model', pick('textModel', base.text_model || ''));
     add('image_model', pick('imageModel', base.image_model || ''));
