@@ -12,6 +12,12 @@ import type {
   AdminMe,
   AdminUser,
   Category,
+  ContentChannel,
+  ContentNotification,
+  ContentPost,
+  ContentPostDetail,
+  ContentProviderCheck,
+  ContentProviderInfo,
   Listing,
   ListingDetail,
   ListingStatus,
@@ -237,9 +243,10 @@ export async function adminRequest<T>(
   options: RequestInit = {}
 ): Promise<T> {
   if (DEMO_MODE) throw new ApiError('demo.unsupported', 'Admin is not available in demo');
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(token ? { Authorization: `Bearer ${token}` } : initDataHeaders()),
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
     ...((options.headers as Record<string, string>) || {}),
   };
   return request<T>(path, { ...options, headers });
@@ -255,6 +262,164 @@ export async function getAdminMe(token: string | null = null): Promise<AdminMe |
     }
     throw error;
   }
+}
+
+export async function getContentChannels(
+  token: string | null
+): Promise<{ channels: ContentChannel[]; provider: ContentProviderInfo }> {
+  return adminRequest(token, '/admin/content/channels');
+}
+
+export async function createContentChannel(
+  token: string | null,
+  body: { title: string; maxChatId: string; link?: string }
+): Promise<{ channel: ContentChannel }> {
+  return adminRequest(token, '/admin/content/channels', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateContentChannel(
+  token: string | null,
+  channelId: number,
+  patch: Record<string, unknown>
+): Promise<{ channel: ContentChannel }> {
+  return adminRequest(token, `/admin/content/channels/${channelId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteContentChannel(
+  token: string | null,
+  channelId: number
+): Promise<{ ok: boolean }> {
+  return adminRequest(token, `/admin/content/channels/${channelId}`, { method: 'DELETE' });
+}
+
+export async function checkContentProvider(
+  token: string | null,
+  channelId: number
+): Promise<ContentProviderCheck> {
+  return adminRequest(token, `/admin/content/channels/${channelId}/check-provider`, {
+    method: 'POST',
+  });
+}
+
+export async function getContentPosts(
+  token: string | null,
+  channelId: number,
+  month?: string
+): Promise<{ posts: ContentPost[]; month: string }> {
+  const params = new URLSearchParams({ channelId: String(channelId) });
+  if (month) params.set('month', month);
+  return adminRequest(token, `/admin/content/posts?${params.toString()}`);
+}
+
+export async function getContentPost(
+  token: string | null,
+  postId: number
+): Promise<{ post: ContentPostDetail }> {
+  return adminRequest(token, `/admin/content/posts/${postId}`);
+}
+
+export async function updateContentPost(
+  token: string | null,
+  postId: number,
+  patch: { topic?: string; title?: string; text?: string; ctype?: string }
+): Promise<{ post: ContentPost; republishQueued: boolean }> {
+  return adminRequest(token, `/admin/content/posts/${postId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function regenerateContentPost(
+  token: string | null,
+  postId: number
+): Promise<{ queued: boolean; republish?: boolean }> {
+  return adminRequest(token, `/admin/content/posts/${postId}/regenerate`, {
+    method: 'POST',
+  });
+}
+
+export async function publishContentPost(
+  token: string | null,
+  postId: number
+): Promise<{ queued: boolean; republish?: boolean }> {
+  return adminRequest(token, `/admin/content/posts/${postId}/publish`, {
+    method: 'POST',
+  });
+}
+
+export async function deleteContentPost(
+  token: string | null,
+  postId: number
+): Promise<{ ok: boolean }> {
+  return adminRequest(token, `/admin/content/posts/${postId}`, { method: 'DELETE' });
+}
+
+export async function uploadContentScreenshot(
+  token: string | null,
+  postId: number,
+  file: File
+): Promise<{ post: ContentPost; republishQueued: boolean }> {
+  const form = new FormData();
+  form.append('file', file);
+  return adminRequest(token, `/admin/content/posts/${postId}/screenshot`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function createContentPlan(
+  token: string | null,
+  channelId: number,
+  month: string
+): Promise<{ queued: boolean; channelId: number; month: string }> {
+  return adminRequest(token, '/admin/content/plan', {
+    method: 'POST',
+    body: JSON.stringify({ channelId, month }),
+  });
+}
+
+export async function getContentNotifications(
+  token: string | null,
+  channelId?: number
+): Promise<{ notifications: ContentNotification[]; unreadCount: number }> {
+  const params = new URLSearchParams();
+  if (channelId) params.set('channelId', String(channelId));
+  const suffix = params.toString();
+  return adminRequest(token, `/admin/content/notifications${suffix ? `?${suffix}` : ''}`);
+}
+
+export async function markContentNotificationsRead(
+  token: string | null,
+  body: { channelId?: number; ids?: number[]; all?: boolean }
+): Promise<{ ok: boolean }> {
+  return adminRequest(token, '/admin/content/notifications/read', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function fetchContentPostMedia(token: string | null, postId: number): Promise<Blob> {
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : initDataHeaders();
+  let response: Response;
+  try {
+    response = await fetch(`${API}/admin/content/posts/${postId}/media`, { headers });
+  } catch (cause) {
+    if (isAbortError(cause)) throw cause;
+    throw new ApiError('network', 'Network request failed');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.code || 'server.error', body?.message || `HTTP ${response.status}`);
+  }
+  return response.blob();
 }
 
 export type {

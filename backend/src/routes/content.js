@@ -1,0 +1,656 @@
+import fs from 'node:fs';
+import { appErrors, fail } from '../errors.js';
+import {
+  contentChannelBodySchema,
+  contentChannelPatchSchema,
+  contentNotificationReadSchema,
+  contentPlanBodySchema,
+  contentPostPatchSchema,
+} from '../schemas.js';
+import { deleteMaxMessage, unpinMaxMessage } from '../max.js';
+import { enqueueContentGenerate, enqueueContentPublish, enqueueContentPlan } from '../queue.js';
+import { isPathInside } from '../upload.js';
+import { isValidTimezone } from '../content/scheduling.js';
+import {
+  loadChannel,
+  loadPost,
+  loadPostWithChannel,
+  notify,
+  providerClient,
+  validateScreenshotMedia,
+} from '../content/service.js';
+
+const CHANNEL_FIELD_MAP = {
+  title: 'title',
+  maxChatId: 'max_chat_id',
+  link: 'link',
+  enabled: 'enabled',
+  timezone: 'timezone',
+  scheduleDays: 'schedule_days',
+  scheduleTimes: 'schedule_times',
+  postsPerMonth: 'posts_per_month',
+  dailyCap: 'daily_cap',
+  imageSize: 'image_size',
+  planModel: 'plan_model',
+  textModel: 'text_model',
+  imageModel: 'image_model',
+  brandBrief: 'brand_brief',
+  planSystemPrompt: 'plan_system_prompt',
+  planUserTemplate: 'plan_user_template',
+  postSystemPrompt: 'post_system_prompt',
+  postUserTemplate: 'post_user_template',
+  manifestNote: 'manifest_note',
+  imageStylePrompt: 'image_style_prompt',
+  imagePromptTemplate: 'image_prompt_template',
+  stopPhrases: 'stop_phrases',
+  schemeLabels: 'scheme_labels',
+  generationLeadHours: 'generation_lead_hours',
+  retryDelays: 'retry_delays',
+  maxAttempts: 'max_attempts',
+  staleAfterMinutes: 'stale_after_minutes',
+};
+
+function channelResponse(row) {
+  return {
+    id: Number(row.id),
+    title: row.title,
+    maxChatId: row.max_chat_id,
+    link: row.link || '',
+    enabled: Boolean(row.enabled),
+    timezone: row.timezone,
+    scheduleDays: Array.isArray(row.schedule_days) ? row.schedule_days.map(Number) : [],
+    scheduleTimes: Array.isArray(row.schedule_times) ? row.schedule_times : [],
+    postsPerMonth: Number(row.posts_per_month),
+    dailyCap: Number(row.daily_cap),
+    imageSize: row.image_size,
+    planModel: row.plan_model || '',
+    textModel: row.text_model || '',
+    imageModel: row.image_model || '',
+    brandBrief: row.brand_brief || '',
+    planSystemPrompt: row.plan_system_prompt || '',
+    planUserTemplate: row.plan_user_template || '',
+    postSystemPrompt: row.post_system_prompt || '',
+    postUserTemplate: row.post_user_template || '',
+    manifestNote: row.manifest_note || '',
+    imageStylePrompt: row.image_style_prompt || '',
+    imagePromptTemplate: row.image_prompt_template || '',
+    stopPhrases: Array.isArray(row.stop_phrases) ? row.stop_phrases : [],
+    schemeLabels: Array.isArray(row.scheme_labels) ? row.scheme_labels : [],
+    generationLeadHours: Number(row.generation_lead_hours),
+    retryDelays: row.retry_delays || '60,300',
+    maxAttempts: Number(row.max_attempts),
+    staleAfterMinutes: Number(row.stale_after_minutes),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function previewText(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
+function postListResponse(row) {
+  return {
+    id: Number(row.id),
+    channelId: Number(row.channel_id),
+    month: row.month,
+    publishAt: row.publish_at,
+    topic: row.topic,
+    ctype: row.ctype,
+    isManifest: Boolean(row.is_manifest),
+    status: row.status,
+    title: row.title || '',
+    textPreview: previewText(row.text),
+    hasMedia: Boolean(row.media_path),
+    mediaMime: row.media_mime || null,
+    version: Number(row.version),
+    generationAttempts: Number(row.generation_attempts || 0),
+    sendAttempts: Number(row.send_attempts || 0),
+    retryAt: row.retry_at,
+    maxMessageId: row.max_message_id || null,
+    pinned: Boolean(row.pinned),
+    error: row.error || null,
+    generatedAt: row.generated_at,
+    sentAt: row.sent_at,
+  };
+}
+
+function postDetailResponse(row, versions) {
+  return {
+    ...postListResponse(row),
+    text: row.text || '',
+    mediaWidth: row.media_width || null,
+    mediaHeight: row.media_height || null,
+    versions: versions.map((version) => ({
+      id: Number(version.id),
+      version: Number(version.version),
+      topic: version.topic || '',
+      title: version.title || '',
+      textPreview: previewText(version.text),
+      hasMedia: Boolean(version.media_path),
+      createdAt: version.created_at,
+    })),
+  };
+}
+
+function notificationResponse(row) {
+  return {
+    id: Number(row.id),
+    channelId: row.channel_id ? Number(row.channel_id) : null,
+    postId: row.post_id ? Number(row.post_id) : null,
+    level: row.level,
+    code: row.code,
+    params: row.params && typeof row.params === 'object' ? row.params : {},
+    readAt: row.read_at,
+    createdAt: row.created_at,
+  };
+}
+
+async function withTransaction(pool, callback) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await callback(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+function validateChannelTimezone(body) {
+  if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+    throw appErrors.validationField('timezone', 'Invalid timezone');
+  }
+}
+
+export function registerContentRoutes(app, ctx) {
+  const { pool, config, auth, queue, storage } = ctx;
+
+  async function admin(request) {
+    return auth.requireRole(request, ['admin']);
+  }
+
+  async function logAction(authInfo, action, entity, entityId, payload = {}) {
+    await pool
+      .query(
+        `INSERT INTO admin_actions (actor_id, action, entity, entity_id, payload)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [authInfo.maxUserId || 'admin-token', action, entity, entityId ? String(entityId) : null, JSON.stringify(payload)]
+      )
+      .catch(() => {});
+  }
+
+  app.get('/api/admin/content/channels', async (request) => {
+    await admin(request);
+    const result = await pool.query('SELECT * FROM content_channels ORDER BY id ASC');
+    return {
+      channels: result.rows.map(channelResponse),
+      provider: {
+        configured: Boolean(config.plusvibeApiKey),
+        baseUrl: config.plusvibeBaseUrl,
+        models: {
+          plan: config.plusvibePlanModel,
+          text: config.plusvibeTextModel,
+          image: config.plusvibeImageModel,
+        },
+      },
+    };
+  });
+
+  app.post('/api/admin/content/channels', { schema: { body: contentChannelBodySchema } }, async (request, reply) => {
+    const authInfo = await admin(request);
+    const body = request.body;
+    validateChannelTimezone(body);
+    const baseResult = await pool.query('SELECT * FROM content_channels ORDER BY id ASC LIMIT 1');
+    const base = baseResult.rows[0] || {};
+    const columns = [];
+    const values = [];
+    const add = (column, value) => {
+      values.push(value);
+      columns.push(`${column}`);
+    };
+    const pick = (camel, fallback) => (body[camel] !== undefined ? body[camel] : fallback);
+    add('title', body.title);
+    add('max_chat_id', body.maxChatId);
+    add('link', pick('link', ''));
+    add('enabled', pick('enabled', true));
+    add('timezone', pick('timezone', base.timezone || 'Asia/Krasnoyarsk'));
+    add('schedule_days', pick('scheduleDays', base.schedule_days || [1, 2, 3, 4, 5, 6, 7]));
+    add('schedule_times', pick('scheduleTimes', base.schedule_times || ['10:00', '14:00', '20:00']));
+    add('posts_per_month', pick('postsPerMonth', base.posts_per_month ?? 90));
+    add('daily_cap', pick('dailyCap', base.daily_cap ?? 3));
+    add('image_size', pick('imageSize', base.image_size || '1024x1536'));
+    add('plan_model', pick('planModel', base.plan_model || ''));
+    add('text_model', pick('textModel', base.text_model || ''));
+    add('image_model', pick('imageModel', base.image_model || ''));
+    add('brand_brief', pick('brandBrief', base.brand_brief || ''));
+    add('plan_system_prompt', pick('planSystemPrompt', base.plan_system_prompt || ''));
+    add('plan_user_template', pick('planUserTemplate', base.plan_user_template || ''));
+    add('post_system_prompt', pick('postSystemPrompt', base.post_system_prompt || ''));
+    add('post_user_template', pick('postUserTemplate', base.post_user_template || ''));
+    add('manifest_note', pick('manifestNote', base.manifest_note || ''));
+    add('image_style_prompt', pick('imageStylePrompt', base.image_style_prompt || ''));
+    add('image_prompt_template', pick('imagePromptTemplate', base.image_prompt_template || ''));
+    add('stop_phrases', pick('stopPhrases', base.stop_phrases || []));
+    add('scheme_labels', pick('schemeLabels', base.scheme_labels || []));
+    add('generation_lead_hours', pick('generationLeadHours', base.generation_lead_hours ?? 36));
+    add('retry_delays', pick('retryDelays', base.retry_delays || '60,300'));
+    add('max_attempts', pick('maxAttempts', base.max_attempts ?? 3));
+    add('stale_after_minutes', pick('staleAfterMinutes', base.stale_after_minutes ?? 120));
+    try {
+      const placeholders = values.map((_, index) => `$${index + 1}`).join(', ');
+      const result = await pool.query(
+        `INSERT INTO content_channels (${columns.join(', ')}) VALUES (${placeholders}) RETURNING *`,
+        values
+      );
+      await logAction(authInfo, 'content.channel.created', 'content_channel', result.rows[0].id, {
+        maxChatId: body.maxChatId,
+      });
+      return reply.code(201).send({ channel: channelResponse(result.rows[0]) });
+    } catch (error) {
+      if (error.code === '23505') {
+        return reply.code(409).send({ code: 'content.channel_duplicate', message: 'Channel already exists' });
+      }
+      throw error;
+    }
+  });
+
+  app.patch(
+    '/api/admin/content/channels/:id',
+    { schema: { body: contentChannelPatchSchema } },
+    async (request, reply) => {
+      const authInfo = await admin(request);
+      const channelId = Number(request.params.id);
+      const body = request.body;
+      validateChannelTimezone(body);
+      const fields = [];
+      const values = [];
+      for (const [camel, column] of Object.entries(CHANNEL_FIELD_MAP)) {
+        if (body[camel] === undefined) continue;
+        values.push(body[camel]);
+        fields.push(`${column} = $${values.length}`);
+      }
+      if (!fields.length) throw appErrors.validation();
+      fields.push('updated_at = NOW()');
+      values.push(channelId);
+      try {
+        const result = await pool.query(
+          `UPDATE content_channels SET ${fields.join(', ')} WHERE id = $${values.length} RETURNING *`,
+          values
+        );
+        if (!result.rows.length) throw appErrors.contentChannelNotFound();
+        await logAction(authInfo, 'content.channel.updated', 'content_channel', channelId, {
+          fields: Object.keys(body),
+        });
+        return { channel: channelResponse(result.rows[0]) };
+      } catch (error) {
+        if (error.code === '23505') {
+          return reply.code(409).send({ code: 'content.channel_duplicate', message: 'Channel already exists' });
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.delete('/api/admin/content/channels/:id', async (request, reply) => {
+    const authInfo = await admin(request);
+    const channelId = Number(request.params.id);
+    const count = await pool.query(
+      'SELECT COUNT(*)::int AS count FROM content_posts WHERE channel_id = $1',
+      [channelId]
+    );
+    if (Number(count.rows[0]?.count) > 0) {
+      return reply.code(409).send({ code: 'content.channel_has_posts', message: 'Channel has posts' });
+    }
+    const result = await pool.query('DELETE FROM content_channels WHERE id = $1 RETURNING id', [channelId]);
+    if (!result.rows.length) throw appErrors.contentChannelNotFound();
+    await logAction(authInfo, 'content.channel.deleted', 'content_channel', channelId);
+    return { ok: true };
+  });
+
+  app.post('/api/admin/content/channels/:id/check-provider', async (request) => {
+    await admin(request);
+    const channelId = Number(request.params.id);
+    const channel = await loadChannel(pool, channelId);
+    if (!channel) throw appErrors.contentChannelNotFound();
+    const client = providerClient(ctx);
+    if (!client.configured) {
+      return { ok: false, code: 'content.provider_not_configured' };
+    }
+    try {
+      const balance = await client.getBalance();
+      return { ok: true, balance: balance.balance, raw: balance.raw };
+    } catch (error) {
+      return { ok: false, code: error?.code || 'content.provider_error', status: error?.status || 502 };
+    }
+  });
+
+  app.get('/api/admin/content/posts', async (request) => {
+    await admin(request);
+    const channelId = Number(request.query?.channelId);
+    if (!Number.isInteger(channelId) || channelId <= 0) {
+      throw appErrors.validationField('channelId', 'channelId is required');
+    }
+    const month = typeof request.query?.month === 'string' ? request.query.month : '';
+    const result = await pool.query(
+      `SELECT * FROM content_posts
+       WHERE channel_id = $1 AND ($2 = '' OR month = $2)
+       ORDER BY publish_at ASC
+       LIMIT 500`,
+      [channelId, month]
+    );
+    return { posts: result.rows.map(postListResponse), month };
+  });
+
+  app.get('/api/admin/content/posts/:id', async (request) => {
+    await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPost(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    const versions = await pool.query(
+      'SELECT * FROM content_post_versions WHERE post_id = $1 ORDER BY version DESC LIMIT 20',
+      [postId]
+    );
+    return { post: postDetailResponse(post, versions.rows) };
+  });
+
+  app.patch(
+    '/api/admin/content/posts/:id',
+    { schema: { body: contentPostPatchSchema } },
+    async (request) => {
+      const authInfo = await admin(request);
+      const postId = Number(request.params.id);
+      const body = request.body;
+      const updated = await withTransaction(pool, async (db) => {
+        const currentResult = await db.query('SELECT * FROM content_posts WHERE id = $1 FOR UPDATE', [postId]);
+        const current = currentResult.rows[0];
+        if (!current) throw appErrors.contentPostNotFound();
+        if (current.status === 'generating' || current.status === 'sending') {
+          throw appErrors.contentPostBusy();
+        }
+        const next = {
+          topic: body.topic !== undefined ? String(body.topic).trim() : current.topic,
+          title: body.title !== undefined ? String(body.title).trim() : current.title,
+          text: body.text !== undefined ? String(body.text).trim() : current.text,
+          ctype: body.ctype !== undefined ? body.ctype : current.ctype,
+        };
+        const contentChanged =
+          next.topic !== current.topic ||
+          next.title !== current.title ||
+          next.text !== current.text ||
+          next.ctype !== current.ctype;
+        if (!contentChanged) {
+          return { post: current, republish: false };
+        }
+        const hadContent = Boolean(String(current.text || '').trim() || current.media_path);
+        if (hadContent) {
+          await db.query(
+            `INSERT INTO content_post_versions (post_id, version, topic, title, text, media_path)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (post_id, version) DO NOTHING`,
+            [postId, Number(current.version) || 1, current.topic, current.title, current.text, current.media_path]
+          );
+        }
+        const nextVersion = hadContent ? (Number(current.version) || 1) + 1 : 1;
+        let nextStatus = current.status;
+        let retryAt = current.retry_at;
+        if (body.ctype !== undefined && body.ctype !== current.ctype) {
+          nextStatus = 'planned';
+          retryAt = null;
+        } else if (body.text !== undefined && body.text !== current.text) {
+          if (['planned', 'failed'].includes(current.status) && next.text) {
+            nextStatus = 'ready';
+            retryAt = null;
+          }
+        }
+        const result = await db.query(
+          `UPDATE content_posts
+           SET topic = $2::text, title = $3::text, text = $4::text, ctype = $5::text, version = $6::int,
+               status = $7::text, retry_at = $8::timestamptz,
+               send_attempts = CASE WHEN $7::text = 'ready' AND $2::text IS NOT NULL THEN 0 ELSE send_attempts END,
+               generation_attempts = CASE WHEN $7::text = 'planned' THEN 0 ELSE generation_attempts END,
+               error = NULL, updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [postId, next.topic, next.title, next.text, next.ctype, nextVersion, nextStatus, retryAt]
+        );
+        const saved = result.rows[0];
+        await db.query(
+          `INSERT INTO content_post_versions (post_id, version, topic, title, text, media_path)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (post_id, version) DO NOTHING`,
+          [postId, saved.version, saved.topic, saved.title, saved.text, saved.media_path]
+        );
+        return { post: saved, republish: current.status === 'sent' };
+      });
+      await logAction(authInfo, 'content.post.updated', 'content_post', postId, {
+        fields: Object.keys(body),
+      });
+      if (updated.republish && queue) {
+        await enqueueContentPublish(queue, { postId, republish: true }).catch(() => {});
+      }
+      return { post: postListResponse(updated.post), republishQueued: updated.republish };
+    }
+  );
+
+  app.post('/api/admin/content/posts/:id/regenerate', async (request, reply) => {
+    const authInfo = await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPost(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    if (post.status === 'generating' || post.status === 'sending') throw appErrors.contentPostBusy();
+    if (post.status === 'cancelled') {
+      return reply.code(409).send({ code: 'content.post_cancelled', message: 'Post is cancelled' });
+    }
+    if (!config.plusvibeApiKey) throw appErrors.contentProviderNotConfigured();
+    const republish = post.status === 'sent';
+    await enqueueContentGenerate(queue, { postId, republish });
+    await logAction(authInfo, 'content.post.regenerate', 'content_post', postId, { republish });
+    return reply.code(202).send({ queued: true, republish });
+  });
+
+  app.post('/api/admin/content/posts/:id/publish', async (request, reply) => {
+    const authInfo = await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPost(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    if (post.status === 'generating' || post.status === 'sending') throw appErrors.contentPostBusy();
+    if (post.status === 'sent') {
+      await enqueueContentPublish(queue, { postId, republish: true });
+      await logAction(authInfo, 'content.post.republish', 'content_post', postId);
+      return reply.code(202).send({ queued: true, republish: true });
+    }
+    if (!String(post.text || '').trim()) throw appErrors.contentPostNotReady();
+    await pool.query(
+      `UPDATE content_posts
+       SET status = 'ready', publish_at = LEAST(publish_at, NOW()), retry_at = NULL,
+           send_attempts = 0, error = NULL, updated_at = NOW()
+       WHERE id = $1`,
+      [postId]
+    );
+    await enqueueContentPublish(queue, { postId });
+    await logAction(authInfo, 'content.post.publish_now', 'content_post', postId);
+    return reply.code(202).send({ queued: true });
+  });
+
+  app.delete('/api/admin/content/posts/:id', async (request) => {
+    const authInfo = await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPostWithChannel(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    if (post.max_message_id) {
+      try {
+        await deleteMaxMessage(post.max_message_id, config.botToken, config.messagesUrl);
+      } catch (error) {
+        if (error?.status !== 404) {
+          throw fail('content.max_delete_failed', 502, String(error?.message || error));
+        }
+      }
+    }
+    if (post.pinned) {
+      await unpinMaxMessage(post.max_chat_id, config.botToken, config.messagesUrl).catch(() => {});
+    }
+    await pool.query('DELETE FROM content_posts WHERE id = $1', [postId]);
+    if (post.media_path && storage) {
+      await storage.removeFile(post.media_path).catch(() => {});
+    }
+    await logAction(authInfo, 'content.post.deleted', 'content_post', postId, { topic: post.topic });
+    return { ok: true };
+  });
+
+  app.post('/api/admin/content/posts/:id/screenshot', async (request, reply) => {
+    const authInfo = await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPost(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    if (post.status === 'generating' || post.status === 'sending') throw appErrors.contentPostBusy();
+    const file = await request.file();
+    if (!file || !file.file) {
+      return reply.code(400).send({ code: 'validation.screenshot', message: 'Screenshot file is required' });
+    }
+    const processed = await storage.processImage(file.file);
+    if (!validateScreenshotMedia(processed)) {
+      await storage.removeFile(processed.filePath).catch(() => {});
+      return reply
+        .code(400)
+        .send({ code: 'validation.screenshot', message: 'Screenshot is too small (min 720px short side)' });
+    }
+    const oldMediaPath = post.media_path;
+    const updated = await withTransaction(pool, async (db) => {
+      const currentResult = await db.query('SELECT * FROM content_posts WHERE id = $1 FOR UPDATE', [postId]);
+      const current = currentResult.rows[0];
+      if (!current) throw appErrors.contentPostNotFound();
+      const hadContent = Boolean(String(current.text || '').trim() || current.media_path);
+      if (hadContent) {
+        await db.query(
+          `INSERT INTO content_post_versions (post_id, version, topic, title, text, media_path)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (post_id, version) DO NOTHING`,
+          [postId, Number(current.version) || 1, current.topic, current.title, current.text, current.media_path]
+        );
+      }
+      const nextVersion = hadContent ? (Number(current.version) || 1) + 1 : 1;
+      const nextStatus =
+        ['planned', 'failed'].includes(current.status) && String(current.text || '').trim()
+          ? 'ready'
+          : current.status;
+      const result = await db.query(
+        `UPDATE content_posts
+         SET media_path = $2, media_mime = $3, media_width = $4, media_height = $5,
+             version = $6, status = $7, retry_at = NULL, error = NULL, updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [postId, processed.filePath, processed.mimeType, processed.width, processed.height, nextVersion, nextStatus]
+      );
+      const saved = result.rows[0];
+      await db.query(
+        `INSERT INTO content_post_versions (post_id, version, topic, title, text, media_path)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (post_id, version) DO NOTHING`,
+        [postId, saved.version, saved.topic, saved.title, saved.text, saved.media_path]
+      );
+      return { post: saved, republish: current.status === 'sent' };
+    });
+    if (oldMediaPath && oldMediaPath !== processed.filePath) {
+      await storage.removeFile(oldMediaPath).catch(() => {});
+    }
+    await logAction(authInfo, 'content.post.screenshot', 'content_post', postId);
+    if (updated.republish && queue) {
+      await enqueueContentPublish(queue, { postId, republish: true }).catch(() => {});
+    }
+    return { post: postListResponse(updated.post), republishQueued: updated.republish };
+  });
+
+  app.get('/api/admin/content/posts/:id/media', async (request, reply) => {
+    await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPost(pool, postId);
+    if (!post || !post.media_path) throw appErrors.mediaMissing();
+    if (!isPathInside(config.mediaDirectory, post.media_path)) throw appErrors.mediaMissing();
+    try {
+      await fs.promises.access(post.media_path);
+    } catch {
+      throw appErrors.mediaMissing();
+    }
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Cache-Control', 'private, max-age=0, no-store');
+    reply.type(post.media_mime || 'image/jpeg');
+    return reply.send(fs.createReadStream(post.media_path));
+  });
+
+  app.get('/api/admin/content/notifications', async (request) => {
+    await admin(request);
+    const channelId = request.query?.channelId ? Number(request.query.channelId) : null;
+    const unreadOnly = request.query?.unreadOnly === '1' || request.query?.unreadOnly === 'true';
+    const result = await pool.query(
+      `SELECT * FROM content_notifications
+       WHERE ($1::bigint IS NULL OR channel_id = $1)
+         AND ($2::boolean = FALSE OR read_at IS NULL)
+       ORDER BY created_at DESC
+       LIMIT 100`,
+      [channelId, unreadOnly]
+    );
+    const unread = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM content_notifications
+       WHERE read_at IS NULL AND ($1::bigint IS NULL OR channel_id = $1)`,
+      [channelId]
+    );
+    return {
+      notifications: result.rows.map(notificationResponse),
+      unreadCount: Number(unread.rows[0]?.count || 0),
+    };
+  });
+
+  app.post(
+    '/api/admin/content/notifications/read',
+    { schema: { body: contentNotificationReadSchema } },
+    async (request) => {
+      await admin(request);
+      const body = request.body || {};
+      const channelId = body.channelId ? Number(body.channelId) : null;
+      if (body.all) {
+        await pool.query(
+          `UPDATE content_notifications SET read_at = NOW()
+           WHERE read_at IS NULL AND ($1::bigint IS NULL OR channel_id = $1)`,
+          [channelId]
+        );
+      } else if (Array.isArray(body.ids) && body.ids.length) {
+        await pool.query(
+          `UPDATE content_notifications SET read_at = NOW()
+           WHERE read_at IS NULL AND id = ANY($1::bigint[])`,
+          [body.ids]
+        );
+      }
+      return { ok: true };
+    }
+  );
+
+  app.post('/api/admin/content/plan', { schema: { body: contentPlanBodySchema } }, async (request, reply) => {
+    const authInfo = await admin(request);
+    const { channelId, month } = request.body;
+    const channel = await loadChannel(pool, channelId);
+    if (!channel) throw appErrors.contentChannelNotFound();
+    if (!channel.enabled) {
+      return reply.code(409).send({ code: 'content.channel_disabled', message: 'Channel is disabled' });
+    }
+    if (!config.plusvibeApiKey) throw appErrors.contentProviderNotConfigured();
+    const existing = await pool.query(
+      'SELECT COUNT(*)::int AS count FROM content_posts WHERE channel_id = $1 AND month = $2',
+      [channelId, month]
+    );
+    if (Number(existing.rows[0]?.count) > 0) throw appErrors.contentPlanExists();
+    await enqueueContentPlan(queue, { channelId, month });
+    await logAction(authInfo, 'content.plan.create', 'content_channel', channelId, { month });
+    await notify(pool, {
+      channelId,
+      level: 'info',
+      code: 'plan_started',
+      params: { channelId, month },
+    });
+    return reply.code(202).send({ queued: true, channelId, month });
+  });
+}

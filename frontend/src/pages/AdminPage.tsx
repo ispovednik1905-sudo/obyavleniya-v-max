@@ -12,8 +12,9 @@ import type {
   VkGroup,
 } from '../types';
 import { useToast } from '../components/Toast';
+import ContentAdminPage from './ContentAdminPage';
 
-type Tab = 'sync' | 'vk' | 'categories' | 'moderation' | 'rules';
+type Tab = 'sync' | 'vk' | 'content' | 'categories' | 'moderation' | 'rules';
 type Mode = 'none' | 'initData' | 'token';
 
 function formatAmount(amount: number): string {
@@ -618,7 +619,7 @@ export default function AdminPage() {
     authedRole === 'moderator'
       ? ['moderation']
       : authedRole === 'admin'
-        ? ['sync', 'vk', 'categories', 'moderation', 'rules']
+        ? ['sync', 'vk', 'content', 'categories', 'moderation', 'rules']
         : [];
 
   return (
@@ -695,6 +696,8 @@ export default function AdminPage() {
 
           {tabLoading ? <p className="muted">{t('common.loading')}</p> : null}
           {error ? <p className="error">{error}</p> : null}
+
+          {tab === 'content' ? <ContentAdminPage token={mode === 'token' ? token : null} /> : null}
 
           {tab === 'sync' ? (
             <div>

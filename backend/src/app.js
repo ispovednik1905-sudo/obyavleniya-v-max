@@ -18,6 +18,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerModerationRoutes } from './routes/moderation.js';
 import { registerVkOAuthRoutes } from './routes/vk-oauth.js';
 import { registerMaxWebhookRoutes } from './routes/max-webhook.js';
+import { registerContentRoutes } from './routes/content.js';
 
 const RATE_LIMIT_EXEMPT = new Set(['/api/health', '/api/ready', '/api/webhook/vk', '/api/max/webhook']);
 
@@ -77,6 +78,7 @@ export async function buildApp({ config, pool, queue, redis, logger = true }) {
   registerAdminRoutes(app, ctx);
   registerVkOAuthRoutes(app, ctx);
   registerModerationRoutes(app, ctx);
+  registerContentRoutes(app, ctx);
 
   app.setNotFoundHandler((request, reply) => {
     return reply.code(404).send({ code: 'not_found', message: 'Route not found' });

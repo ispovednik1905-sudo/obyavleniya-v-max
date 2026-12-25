@@ -153,3 +153,118 @@ export type AdminAction = {
   payload: unknown;
   created_at: string;
 };
+
+export type ContentProviderModels = {
+  plan: string;
+  text: string;
+  image: string;
+};
+
+export type ContentProviderInfo = {
+  configured: boolean;
+  baseUrl: string;
+  models: ContentProviderModels;
+};
+
+export type ContentChannel = {
+  id: number;
+  title: string;
+  maxChatId: string;
+  link: string;
+  enabled: boolean;
+  timezone: string;
+  scheduleDays: number[];
+  scheduleTimes: string[];
+  postsPerMonth: number;
+  dailyCap: number;
+  imageSize: string;
+  planModel: string;
+  textModel: string;
+  imageModel: string;
+  brandBrief: string;
+  planSystemPrompt: string;
+  planUserTemplate: string;
+  postSystemPrompt: string;
+  postUserTemplate: string;
+  manifestNote: string;
+  imageStylePrompt: string;
+  imagePromptTemplate: string;
+  stopPhrases: string[];
+  schemeLabels: string[];
+  generationLeadHours: number;
+  retryDelays: string;
+  maxAttempts: number;
+  staleAfterMinutes: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ContentPostCtype = 'post' | 'screenshot' | 'scheme';
+export type ContentPostStatus =
+  | 'planned'
+  | 'generating'
+  | 'ready'
+  | 'sending'
+  | 'sent'
+  | 'failed'
+  | 'cancelled';
+
+export type ContentPost = {
+  id: number;
+  channelId: number;
+  month: string;
+  publishAt: string;
+  topic: string;
+  ctype: ContentPostCtype;
+  isManifest: boolean;
+  status: ContentPostStatus;
+  title: string;
+  textPreview: string;
+  hasMedia: boolean;
+  mediaMime: string | null;
+  version: number;
+  generationAttempts: number;
+  sendAttempts: number;
+  retryAt: string | null;
+  maxMessageId: string | null;
+  pinned: boolean;
+  error: string | null;
+  generatedAt: string | null;
+  sentAt: string | null;
+};
+
+export type ContentPostVersion = {
+  id: number;
+  version: number;
+  topic: string;
+  title: string;
+  textPreview: string;
+  hasMedia: boolean;
+  createdAt: string;
+};
+
+export type ContentPostDetail = ContentPost & {
+  text: string;
+  mediaWidth: number | null;
+  mediaHeight: number | null;
+  versions: ContentPostVersion[];
+};
+
+export type ContentNotification = {
+  id: number;
+  channelId: number | null;
+  postId: number | null;
+  level: 'info' | 'warning' | 'error';
+  code: string;
+  params: Record<string, unknown>;
+  readAt: string | null;
+  createdAt: string;
+};
+
+export type ContentProviderCheck = {
+  ok: boolean;
+  code?: string;
+  status?: number;
+  balance?: number | null;
+  raw?: unknown;
+};
