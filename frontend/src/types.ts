@@ -178,6 +178,7 @@ export type ContentChannel = {
   postsPerMonth: number;
   dailyCap: number;
   imageSize: string;
+  useFewshot: boolean;
   planModel: string;
   textModel: string;
   imageModel: string;

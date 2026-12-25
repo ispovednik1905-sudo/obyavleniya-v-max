@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { uploadImage, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from '../max.js';
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
@@ -19,6 +20,30 @@ import { enqueueContentGenerate, enqueueContentPublish } from '../queue.js';
 const ADMIN_THRESHOLD_SHORT_SIDE = 720;
 const GENERATION_RETRY_BASE_MS = 5 * 60 * 1000;
 const PLAN_BATCH_SIZE = 12;
+const FEWSHOT_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fewshot');
+const FEWSHOT_FILES = [
+  'context_window.jpg',
+  'model_choice.jpg',
+  'prod_first_day.jpg',
+  'routine_poll.jpg',
+];
+let fewshotCache = null;
+
+async function loadFewshotReferences() {
+  if (!fewshotCache) {
+    fewshotCache = Promise.all(
+      FEWSHOT_FILES.map(async (name) => ({
+        buffer: await fs.readFile(path.join(FEWSHOT_DIRECTORY, name)),
+        mimeType: 'image/jpeg',
+      }))
+    ).catch((error) => {
+      fewshotCache = null;
+      console.error(`content fewshot references unavailable: ${error?.message || error}`);
+      return [];
+    });
+  }
+  return fewshotCache;
+}
 
 export function providerClient(ctx) {
   if (!ctx.plusvibe) {
@@ -76,7 +101,7 @@ export async function loadPostWithChannel(pool, postId) {
             c.timezone, c.image_size, c.plan_model, c.text_model, c.image_model,
             c.post_system_prompt, c.post_user_template, c.manifest_note,
             c.image_style_prompt, c.image_prompt_template, c.stop_phrases, c.scheme_labels,
-            c.retry_delays, c.max_attempts, c.stale_after_minutes
+            c.retry_delays, c.max_attempts, c.stale_after_minutes, c.use_fewshot
      FROM content_posts p
      JOIN content_channels c ON c.id = p.channel_id
      WHERE p.id = $1`,
@@ -112,7 +137,7 @@ async function saveGeneratedPost(db, post, generated, media, version) {
     `UPDATE content_posts
      SET title = $2, text = $3, media_path = $4, media_mime = $5,
          media_width = $6, media_height = $7, version = $8, status = 'ready',
-         error = NULL, retry_at = NULL, generation_attempts = 0,
+         image_prompt = $9, error = NULL, retry_at = NULL, generation_attempts = 0,
          generated_at = NOW(), updated_at = NOW()
      WHERE id = $1`,
     [
@@ -124,6 +149,7 @@ async function saveGeneratedPost(db, post, generated, media, version) {
       media?.width || null,
       media?.height || null,
       version,
+      generated.imagePrompt || '',
     ]
   );
   const saved = await db.query('SELECT * FROM content_posts WHERE id = $1', [post.id]);
@@ -326,10 +352,12 @@ async function generateMediaForPost(ctx, { channel, post, generated }) {
       image_prompt: generated.imagePrompt || post.topic,
     });
     try {
+      const referenceImages = channel.use_fewshot ? await loadFewshotReferences() : [];
       const image = await client.generateImage({
         model,
         prompt,
         size: channel.image_size || '1024x1536',
+        referenceImages,
       });
       buffer = image.buffer;
       await recordUsage(ctx.pool, {
@@ -652,6 +680,92 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
   } catch (error) {
     const message = String(error?.message || error).slice(0, 500);
     await markGenerationFailed(ctx, post, post, previousStatus, message);
+    return { ok: false, error: message };
+  }
+}
+
+export async function runContentRegenerateImage(ctx, { postId } = {}) {
+  const { pool } = ctx;
+  const post = await loadPostWithChannel(pool, postId);
+  if (!post) return { skipped: 'missing' };
+  if (post.status === 'cancelled') return { skipped: 'cancelled' };
+  if (post.channel_enabled === false) return { skipped: 'channel_disabled' };
+  if (post.ctype !== 'post') throw new PlusVibeError('content.image_not_supported', 409);
+  if (post.status === 'generating' || post.status === 'sending') return { skipped: 'busy' };
+  if (!String(post.text || '').trim()) throw new PlusVibeError('content.post_not_ready', 409);
+  const previousStatus = post.status;
+  await pool.query(
+    `UPDATE content_posts SET status = 'generating', error = NULL, updated_at = NOW() WHERE id = $1`,
+    [postId]
+  );
+  try {
+    const generated = { imagePrompt: post.image_prompt || post.title || post.topic };
+    const media = await generateMediaForPost(ctx, { channel: post, post, generated });
+    if (!media) throw new PlusVibeError('content.image_failed', 502);
+    const db = await pool.connect();
+    let saved;
+    let previousMediaPath = null;
+    try {
+      await db.query('BEGIN');
+      const old = await db.query('SELECT * FROM content_posts WHERE id = $1 FOR UPDATE', [postId]);
+      const current = old.rows[0];
+      if (!current) throw new PlusVibeError('content.post_not_found', 404);
+      previousMediaPath = current.media_path;
+      await snapshotVersion(db, current);
+      const nextVersion = (Number(current.version) || 1) + 1;
+      const updated = await db.query(
+        `UPDATE content_posts
+         SET media_path = $2, media_mime = $3, media_width = $4, media_height = $5,
+             version = $6, status = 'ready', error = NULL, retry_at = NULL, updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [postId, media.path, media.mimeType, media.width, media.height, nextVersion]
+      );
+      saved = updated.rows[0];
+      await snapshotVersion(db, saved);
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
+    if (previousMediaPath && previousMediaPath !== media.path) {
+      await ctx.storage?.removeFile?.(previousMediaPath).catch?.(() => {});
+    }
+    if (previousStatus === 'sent' && post.max_message_id) {
+      await deleteOldMaxPost(ctx, saved, post);
+      const published = await publishPostNow(ctx, postId, { republish: false, force: true });
+      if (!published.ok) return { ok: false, error: published.error };
+    }
+    return { ok: true, postId };
+  } catch (error) {
+    const message = String(error?.message || error).slice(0, 500);
+    if (previousStatus === 'sent') {
+      await pool.query(
+        `UPDATE content_posts SET status = 'sent', error = $2, updated_at = NOW() WHERE id = $1`,
+        [postId, message]
+      );
+      await notify(pool, {
+        channelId: post.channel_id,
+        postId,
+        level: 'error',
+        code: 'republish_failed',
+        params: { channelId: post.channel_id, postId, topic: post.topic, reason: message },
+      });
+    } else {
+      await pool.query(
+        `UPDATE content_posts SET status = $2, error = $3, updated_at = NOW() WHERE id = $1`,
+        [postId, previousStatus, message]
+      );
+      await notify(pool, {
+        channelId: post.channel_id,
+        postId,
+        level: 'warning',
+        code: 'generation_failed',
+        params: { channelId: post.channel_id, postId, topic: post.topic, reason: message },
+      });
+    }
     return { ok: false, error: message };
   }
 }

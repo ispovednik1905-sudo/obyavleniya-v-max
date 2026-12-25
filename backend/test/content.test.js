@@ -15,7 +15,12 @@ import {
   scriptCheck,
 } from '../src/content/script.js';
 import { buildSchemeSvg, renderSchemePng } from '../src/content/scheme.js';
-import { createPlusVibeClient, parseJsonContent, PlusVibeError } from '../src/content/plusvibe.js';
+import {
+  aspectRatioFromSize,
+  createPlusVibeClient,
+  parseJsonContent,
+  PlusVibeError,
+} from '../src/content/plusvibe.js';
 import {
   pinMaxMessage,
   publishMaxMessage,
@@ -208,6 +213,62 @@ test('PlusVibe generateImage downloads the returned image URL', async () => {
   assert.deepEqual([...result.buffer], [0x89, 0x50, 0x4e, 0x47]);
   assert.equal(result.mimeType, 'image/png');
   assert.equal(result.costRub, 12.5);
+});
+
+test('aspectRatioFromSize maps channel image sizes to supported media ratios', () => {
+  assert.equal(aspectRatioFromSize('1792x1024'), '16:9');
+  assert.equal(aspectRatioFromSize('1408x768'), '16:9');
+  assert.equal(aspectRatioFromSize('1024x1536'), '2:3');
+  assert.equal(aspectRatioFromSize('1536x1024'), '3:2');
+  assert.equal(aspectRatioFromSize('1024x1024'), '1:1');
+  assert.equal(aspectRatioFromSize(''), 'auto');
+});
+
+test('PlusVibe generateImage uses async media generation with few-shot references', async () => {
+  const calls = [];
+  const client = createPlusVibeClient({
+    config: {
+      plusvibeApiKey: 'test-key',
+      plusvibeBaseUrl: 'https://plusvibe.example/v1',
+    },
+    sleep: async () => {},
+    fetchImpl: async (url, options = {}) => {
+      const target = String(url);
+      calls.push({ url: target, method: options.method || 'GET', body: options.body });
+      if (target.endsWith('/api/media/generate')) {
+        return jsonResponse({ ok: true, jobId: 'job-1', status: 'processing' }, 202);
+      }
+      if (target.endsWith('/api/media/jobs/job-1')) {
+        return jsonResponse(
+          { status: 'success', resultUrls: ['https://media.plusvibe.example/r/0.png'], priceRub: 2.5 },
+          200
+        );
+      }
+      return new Response(Buffer.from([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      });
+    },
+  });
+  const result = await client.generateImage({
+    model: 'nano-banana-3',
+    prompt: 'cover prompt',
+    size: '1792x1024',
+    referenceImages: [{ buffer: Buffer.from('ref'), mimeType: 'image/jpeg' }],
+  });
+  assert.equal(calls[0].url, 'https://plusvibe.example/api/media/generate');
+  assert.equal(calls[0].method, 'POST');
+  const body = JSON.parse(calls[0].body);
+  assert.equal(body.model, 'nano-banana-3');
+  assert.equal(body.prompt, 'cover prompt');
+  assert.equal(body.opts.aspect_ratio, '16:9');
+  assert.equal(body.opts.resolution, '1K');
+  assert.equal(body.opts.input_base64.length, 1);
+  assert.match(body.opts.input_base64[0], /^data:image\/jpeg;base64,/);
+  assert.match(calls[1].url, /\/api\/media\/jobs\/job-1$/);
+  assert.deepEqual([...result.buffer], [0xff, 0xd8, 0xff]);
+  assert.equal(result.mimeType, 'image/jpeg');
+  assert.equal(result.costRub, 2.5);
 });
 
 test('PlusVibe surfaces non-retryable errors and missing key', async () => {

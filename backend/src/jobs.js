@@ -33,6 +33,7 @@ import {
   publishPostNow,
   runContentGenerate,
   runContentPlan,
+  runContentRegenerateImage,
 } from './content/service.js';
 
 async function recordSyncLog(pool, entry) {
@@ -1029,6 +1030,8 @@ export function createJobHandlers(ctx) {
       runContentPlan(ctx, { channelId: job.data.channelId, month: job.data.month }),
     [JOB_NAMES.contentGenerate]: (job) =>
       runContentGenerate(ctx, { postId: job.data.postId, republish: job.data.republish }),
+    [JOB_NAMES.contentRegenerateImage]: (job) =>
+      runContentRegenerateImage(ctx, { postId: job.data.postId }),
     [JOB_NAMES.contentPublish]: (job) =>
       publishPostNow(ctx, job.data.postId, {
         republish: job.data.republish,

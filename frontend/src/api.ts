@@ -344,6 +344,15 @@ export async function regenerateContentPost(
   });
 }
 
+export async function regenerateContentImage(
+  token: string | null,
+  postId: number
+): Promise<{ queued: boolean }> {
+  return adminRequest(token, `/admin/content/posts/${postId}/regenerate-image`, {
+    method: 'POST',
+  });
+}
+
 export async function publishContentPost(
   token: string | null,
   postId: number

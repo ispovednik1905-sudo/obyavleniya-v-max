@@ -18,6 +18,7 @@ export const JOB_NAMES = {
   retention: 'retention',
   contentPlan: 'content_plan',
   contentGenerate: 'content_generate',
+  contentRegenerateImage: 'content_regenerate_image',
   contentPublish: 'content_publish',
   contentTick: 'content_tick',
 };
@@ -157,6 +158,16 @@ export async function enqueueContentGenerate(queue, { postId, republish = false 
   return queue.add(
     JOB_NAMES.contentGenerate,
     { postId: Number(postId), republish: Boolean(republish) },
+    { jobId, attempts: 1 }
+  );
+}
+
+export async function enqueueContentRegenerateImage(queue, { postId }) {
+  const jobId = `content-image-${postId}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.contentRegenerateImage,
+    { postId: Number(postId) },
     { jobId, attempts: 1 }
   );
 }

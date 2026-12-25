@@ -8,7 +8,12 @@ import {
   contentPostPatchSchema,
 } from '../schemas.js';
 import { deleteMaxMessage, unpinMaxMessage } from '../max.js';
-import { enqueueContentGenerate, enqueueContentPublish, enqueueContentPlan } from '../queue.js';
+import {
+  enqueueContentGenerate,
+  enqueueContentPublish,
+  enqueueContentPlan,
+  enqueueContentRegenerateImage,
+} from '../queue.js';
 import { isPathInside } from '../upload.js';
 import { isValidTimezone } from '../content/scheduling.js';
 import {
@@ -31,6 +36,7 @@ const CHANNEL_FIELD_MAP = {
   postsPerMonth: 'posts_per_month',
   dailyCap: 'daily_cap',
   imageSize: 'image_size',
+  useFewshot: 'use_fewshot',
   planModel: 'plan_model',
   textModel: 'text_model',
   imageModel: 'image_model',
@@ -63,6 +69,7 @@ function channelResponse(row) {
     postsPerMonth: Number(row.posts_per_month),
     dailyCap: Number(row.daily_cap),
     imageSize: row.image_size,
+    useFewshot: row.use_fewshot !== false,
     planModel: row.plan_model || '',
     textModel: row.text_model || '',
     imageModel: row.image_model || '',
@@ -224,6 +231,7 @@ export function registerContentRoutes(app, ctx) {
     add('posts_per_month', pick('postsPerMonth', base.posts_per_month ?? 90));
     add('daily_cap', pick('dailyCap', base.daily_cap ?? 3));
     add('image_size', pick('imageSize', base.image_size || '1024x1536'));
+    add('use_fewshot', pick('useFewshot', base.use_fewshot ?? true));
     add('plan_model', pick('planModel', base.plan_model || ''));
     add('text_model', pick('textModel', base.text_model || ''));
     add('image_model', pick('imageModel', base.image_model || ''));
@@ -451,6 +459,23 @@ export function registerContentRoutes(app, ctx) {
     await enqueueContentGenerate(queue, { postId, republish });
     await logAction(authInfo, 'content.post.regenerate', 'content_post', postId, { republish });
     return reply.code(202).send({ queued: true, republish });
+  });
+
+  app.post('/api/admin/content/posts/:id/regenerate-image', async (request, reply) => {
+    const authInfo = await admin(request);
+    const postId = Number(request.params.id);
+    const post = await loadPost(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    if (post.ctype !== 'post') {
+      return reply.code(409).send({ code: 'content.image_not_supported', message: 'Image regenerate is only for post type' });
+    }
+    if (post.status === 'generating' || post.status === 'sending') throw appErrors.contentPostBusy();
+    if (!String(post.text || '').trim()) throw appErrors.contentPostNotReady();
+    if (!config.plusvibeApiKey) throw appErrors.contentProviderNotConfigured();
+    if (!queue) throw appErrors.serviceUnavailable();
+    await enqueueContentRegenerateImage(queue, { postId });
+    await logAction(authInfo, 'content.post.regenerate_image', 'content_post', postId);
+    return reply.code(202).send({ queued: true });
   });
 
   app.post('/api/admin/content/posts/:id/publish', async (request, reply) => {
