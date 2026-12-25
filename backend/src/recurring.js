@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { uploadImage, publishMaxMessage } from './max.js';
 import { isPathInside } from './upload.js';
+import { buildRecurringText, refreshRecurringLink } from './link-preview.js';
 
 const DEFAULT_TIMEZONE = 'Asia/Krasnoyarsk';
 const SLOT_WINDOW_MINUTES = 10;
@@ -56,25 +57,31 @@ function slotMinutes(time) {
 
 async function sendRecurringPost(ctx, post) {
   const { config } = ctx;
+  let current = post;
+  if (current.source_url) {
+    current = await refreshRecurringLink(ctx, current);
+  }
   const attachments = [];
-  if (post.media_path) {
-    if (!isPathInside(config.mediaDirectory, post.media_path)) {
+  if (current.media_path) {
+    if (!isPathInside(config.mediaDirectory, current.media_path)) {
       throw new Error('recurring.media_outside_storage');
     }
-    const buffer = await fs.readFile(post.media_path);
+    const buffer = await fs.readFile(current.media_path);
     const token = await uploadImage(
       buffer,
-      path.basename(post.media_path),
-      post.media_mime || 'image/jpeg',
+      path.basename(current.media_path),
+      current.media_mime || 'image/jpeg',
       config.botToken,
       config.uploadUrl
     );
     attachments.push({ type: 'image', payload: { token } });
   }
+  const text = buildRecurringText(current);
+  if (!text) throw new Error('recurring.empty_text');
   const published = await publishMaxMessage(
     {
-      chatId: post.max_chat_id,
-      text: post.text,
+      chatId: current.max_chat_id,
+      text,
       attachments,
       format: 'html',
     },

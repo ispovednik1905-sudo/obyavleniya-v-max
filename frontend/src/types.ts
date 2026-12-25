@@ -293,6 +293,13 @@ export type RecurringPost = {
   text: string;
   hasMedia: boolean;
   mediaMime: string | null;
+  mediaLocked: boolean;
+  sourceUrl: string;
+  linkTitle: string;
+  linkDescription: string;
+  linkImageUrl: string;
+  linkFetchedAt: string | null;
+  linkError: string | null;
   maxChatId: string;
   timezone: string;
   slots: RecurringSlot[];

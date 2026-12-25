@@ -362,32 +362,28 @@ const recurringSlotSchema = {
   },
 };
 
+const recurringPostProperties = {
+  title: { type: 'string', maxLength: 200 },
+  text: { type: 'string', maxLength: 4000 },
+  maxChatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
+  sourceUrl: { type: 'string', maxLength: 2000 },
+  timezone: { type: 'string', minLength: 1, maxLength: 64 },
+  slots: { type: 'array', maxItems: 21, items: recurringSlotSchema },
+  enabled: { type: 'boolean' },
+};
+
 export const recurringPostBodySchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['text', 'maxChatId'],
-  properties: {
-    title: { type: 'string', maxLength: 200 },
-    text: { type: 'string', minLength: 1, maxLength: 4000 },
-    maxChatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
-    timezone: { type: 'string', minLength: 1, maxLength: 64 },
-    slots: { type: 'array', maxItems: 21, items: recurringSlotSchema },
-    enabled: { type: 'boolean' },
-  },
+  required: ['maxChatId'],
+  properties: recurringPostProperties,
 };
 
 export const recurringPostPatchSchema = {
   type: 'object',
   additionalProperties: false,
   minProperties: 1,
-  properties: {
-    title: { type: 'string', maxLength: 200 },
-    text: { type: 'string', minLength: 1, maxLength: 4000 },
-    maxChatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
-    timezone: { type: 'string', minLength: 1, maxLength: 64 },
-    slots: { type: 'array', maxItems: 21, items: recurringSlotSchema },
-    enabled: { type: 'boolean' },
-  },
+  properties: recurringPostProperties,
 };
 
 export const contentNotificationReadSchema = {
