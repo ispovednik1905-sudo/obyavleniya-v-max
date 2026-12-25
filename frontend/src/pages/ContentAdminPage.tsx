@@ -12,6 +12,7 @@ import {
   getContentPosts,
   markContentNotificationsRead,
   publishContentPost,
+  regenerateContentImage,
   regenerateContentPost,
   updateContentChannel,
   updateContentPost,
@@ -42,6 +43,7 @@ type SettingsForm = {
   postsPerMonth: string;
   dailyCap: string;
   imageSize: string;
+  useFewshot: boolean;
   planModel: string;
   textModel: string;
   imageModel: string;
@@ -89,6 +91,7 @@ function channelToForm(channel: ContentChannel): SettingsForm {
     postsPerMonth: String(channel.postsPerMonth),
     dailyCap: String(channel.dailyCap),
     imageSize: channel.imageSize,
+    useFewshot: channel.useFewshot,
     planModel: channel.planModel,
     textModel: channel.textModel,
     imageModel: channel.imageModel,
@@ -124,6 +127,7 @@ function formToPatch(form: SettingsForm) {
     postsPerMonth: Number(form.postsPerMonth),
     dailyCap: Number(form.dailyCap),
     imageSize: form.imageSize.trim(),
+    useFewshot: form.useFewshot,
     planModel: form.planModel.trim(),
     textModel: form.textModel.trim(),
     imageModel: form.imageModel.trim(),
@@ -434,6 +438,21 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
       const result = await regenerateContentPost(token, detail.id);
       toastSuccess(t('content.post.regenerateQueued'));
       if (result.republish) toastSuccess(t('content.post.republishQueued'));
+      await loadDetail(detail.id, { silent: true });
+      await loadPosts({ silent: true });
+    } catch (cause) {
+      toastError(localizeError(cause, 'errors.default'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRegenerateImage() {
+    if (!detail) return;
+    setBusy('regenerate-image');
+    try {
+      await regenerateContentImage(token, detail.id);
+      toastSuccess(t('content.post.imageRegenerateQueued'));
       await loadDetail(detail.id, { silent: true });
       await loadPosts({ silent: true });
     } catch (cause) {
@@ -768,6 +787,16 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
             >
               {t('content.post.regenerate')}
             </button>
+            {detail.ctype === 'post' ? (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={detailBusy || busy === 'regenerate-image'}
+                onClick={() => void handleRegenerateImage()}
+              >
+                {t('content.post.regenerateImage')}
+              </button>
+            ) : null}
             <button
               type="button"
               className="secondary-button"
@@ -1055,6 +1084,14 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 value={settingsForm.imageSize}
                 onChange={(event) => updateSettings('imageSize', event.target.value)}
               />
+            </label>
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.useFewshot}
+                onChange={(event) => updateSettings('useFewshot', event.target.checked)}
+              />
+              {t('content.settings.useFewshot')}
             </label>
           </div>
 

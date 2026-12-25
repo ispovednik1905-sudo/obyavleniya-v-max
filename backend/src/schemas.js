@@ -276,6 +276,7 @@ const contentChannelProperties = {
   postsPerMonth: { type: 'integer', minimum: 0, maximum: 1000 },
   dailyCap: { type: 'integer', minimum: 0, maximum: 100 },
   imageSize: { type: 'string', pattern: '^\\d{2,5}x\\d{2,5}$' },
+  useFewshot: { type: 'boolean' },
   planModel: { type: 'string', maxLength: 200 },
   textModel: { type: 'string', maxLength: 200 },
   imageModel: { type: 'string', maxLength: 200 },

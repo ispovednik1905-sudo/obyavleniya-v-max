@@ -3,6 +3,43 @@ const CHAT_TIMEOUT_MS = 180_000;
 const IMAGE_TIMEOUT_MS = 320_000;
 const IMAGE_POLL_INTERVAL_MS = 5_000;
 const IMAGE_POLL_TIMEOUT_MS = 300_000;
+const SUPPORTED_ASPECT_RATIOS = [
+  '1:1',
+  '2:3',
+  '3:2',
+  '1:4',
+  '4:1',
+  '3:4',
+  '4:3',
+  '4:5',
+  '5:4',
+  '1:8',
+  '8:1',
+  '9:16',
+  '16:9',
+  '21:9',
+];
+
+export function aspectRatioFromSize(size) {
+  const match = /^(\d{1,5})x(\d{1,5})$/i.exec(String(size || '').trim());
+  if (!match) return 'auto';
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!width || !height) return 'auto';
+  const target = width / height;
+  let best = 'auto';
+  let bestDiff = Number.POSITIVE_INFINITY;
+  for (const ratio of SUPPORTED_ASPECT_RATIOS) {
+    const [w, h] = ratio.split(':').map(Number);
+    const value = w / h;
+    const diff = Math.abs(Math.log(target / value));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = ratio;
+    }
+  }
+  return best;
+}
 
 export class PlusVibeError extends Error {
   constructor(code, status = 502, message = code, details = {}) {
@@ -217,9 +254,16 @@ export function createPlusVibeClient({ config, fetchImpl = fetch, sleep = defaul
       });
       const status = String(data?.status || '').toLowerCase();
       if (status === 'success' || status === 'succeeded' || status === 'completed') {
-        const urls = Array.isArray(data?.resultUrls) ? data.resultUrls : [];
-        if (!urls.length) throw new PlusVibeError('content.image_empty', 502);
-        return urls[0];
+        const urls = Array.isArray(data?.resultUrls)
+          ? data.resultUrls
+          : Array.isArray(data?.result_urls)
+            ? data.result_urls
+            : [];
+        const url = urls[0] || data?.resultUrl || data?.url || '';
+        if (!url) throw new PlusVibeError('content.image_empty', 502);
+        const rawCost = data?.priceRub ?? data?.costRub ?? data?.cost_rub;
+        const costRub = rawCost === undefined || rawCost === null ? null : Number(rawCost);
+        return { url, costRub: Number.isFinite(costRub) ? costRub : null };
       }
       if (status === 'fail' || status === 'failed' || status === 'error') {
         throw new PlusVibeError('content.image_generation_failed', 502, data?.failMsg || status);
@@ -228,7 +272,44 @@ export function createPlusVibeClient({ config, fetchImpl = fetch, sleep = defaul
     throw new PlusVibeError('content.image_generation_timeout', 504);
   }
 
-  async function generateImage({ model, prompt, size = '1024x1536' } = {}) {
+  async function generateImageWithReferences({ model, prompt, size, referenceImages }) {
+    const inputBase64 = referenceImages.slice(0, 14).map((image) => {
+      if (typeof image === 'string') return image;
+      const mimeType = image.mimeType || 'image/jpeg';
+      const base64 = Buffer.from(image.buffer || []).toString('base64');
+      return `data:${mimeType};base64,${base64}`;
+    });
+    const aspectRatio = aspectRatioFromSize(size);
+    const { data, headers, costRub } = await call(`${origin}/api/media/generate`, {
+      method: 'POST',
+      timeoutMs: 60_000,
+      retry: false,
+      body: {
+        model,
+        prompt,
+        opts: {
+          aspect_ratio: aspectRatio,
+          resolution: '1K',
+          input_base64: inputBase64,
+        },
+      },
+    });
+    const jobId =
+      data?.jobId ||
+      data?.job_id ||
+      data?.id ||
+      headers?.get?.('x-pv-media-job-id') ||
+      null;
+    if (!jobId) throw new PlusVibeError('content.image_job_missing', 502);
+    const job = await pollMediaJob(jobId);
+    const { buffer, mimeType } = await downloadBuffer(job.url);
+    return { buffer, mimeType, costRub: job.costRub ?? costRub };
+  }
+
+  async function generateImage({ model, prompt, size = '1024x1536', referenceImages = [] } = {}) {
+    if (Array.isArray(referenceImages) && referenceImages.length) {
+      return generateImageWithReferences({ model, prompt, size, referenceImages });
+    }
     let result;
     try {
       result = await call('/images/generations', {
@@ -239,9 +320,9 @@ export function createPlusVibeClient({ config, fetchImpl = fetch, sleep = defaul
       });
     } catch (error) {
       if (error instanceof PlusVibeError && error.status === 504 && error.details?.jobId) {
-        const url = await pollMediaJob(error.details.jobId);
-        const { buffer, mimeType } = await downloadBuffer(url);
-        return { buffer, mimeType, costRub: null };
+        const job = await pollMediaJob(error.details.jobId);
+        const { buffer, mimeType } = await downloadBuffer(job.url);
+        return { buffer, mimeType, costRub: job.costRub };
       }
       throw error;
     }

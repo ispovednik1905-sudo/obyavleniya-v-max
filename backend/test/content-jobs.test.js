@@ -12,6 +12,7 @@ import {
   publishPostNow,
   runContentGenerate,
   runContentPlan,
+  runContentRegenerateImage,
 } from '../src/content/service.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -89,6 +90,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   })
     .png()
     .toBuffer();
+  const imageCalls = [];
   const plusvibe = {
     configured: true,
     async chatJson({ messages }) {
@@ -111,7 +113,8 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
         costRub: 0.1,
       };
     },
-    async generateImage() {
+    async generateImage(args) {
+      imageCalls.push(args);
       return { buffer: png, mimeType: 'image/png', costRub: 1.5 };
     },
   };
@@ -165,6 +168,9 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   await fs.access(readyPost.media_path);
   assert.equal(Number(readyPost.media_width), 1024);
   assert.equal(Number(readyPost.media_height), 1536);
+  assert.equal(readyPost.image_prompt, 'art prompt');
+  assert.equal(imageCalls[0].referenceImages.length, 4);
+  assert.equal(imageCalls[0].size, '1024x1536');
 
   const published = await publishPostNow(ctx, Number(first.id));
   assert.equal(published.ok, true);
@@ -190,6 +196,19 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   );
   const reposted = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
   assert.equal(reposted.max_message_id, 'mid.test.2');
+
+  const imageBefore = imageCalls.length;
+  const regeneratedImage = await runContentRegenerateImage(ctx, { postId: Number(first.id) });
+  assert.equal(regeneratedImage.ok, true);
+  assert.equal(imageCalls.length, imageBefore + 1);
+  assert.equal(imageCalls.at(-1).referenceImages.length, 4);
+  assert.equal(imageCalls.at(-1).prompt.includes('art prompt'), true);
+  const imageReposted = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
+  assert.equal(imageReposted.text, 'A'.repeat(520));
+  assert.equal(imageReposted.status, 'sent');
+  assert.notEqual(imageReposted.max_message_id, 'mid.test.2');
+  assert.equal(imageReposted.pinned, true);
+  assert.ok(Number(imageReposted.version) >= 2);
 
   const screenshotGenerated = await runContentGenerate(ctx, { postId: Number(third.id) });
   assert.equal(screenshotGenerated.ok, true);
