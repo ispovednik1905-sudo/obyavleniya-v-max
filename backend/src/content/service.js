@@ -485,39 +485,46 @@ async function buildArtDirection(ctx, { channel, post, generated, history }) {
   if (!client.configured || !channel.art_director_system_prompt) {
     return { spec: normalizeArtSpec({}, fallbackPrompt), webResearch };
   }
-  try {
-    const userText = renderTemplate(channel.art_director_user_template, {
-      topic: post.topic,
-      title: generated.title || post.title || '',
-      text: String(generated.text || post.text || '').slice(0, 1200),
-      audience_profile: channel.audience_profile || '',
-      web_research: webResearch || '-',
-      history: historyForPrompt(history) || '[]',
-      image_size: channel.image_size || '1792x1024',
-      image_hint: generated.imagePrompt || post.image_prompt || post.topic,
-    });
-    const result = await client.chatJson({
-      model,
-      messages: [
-        { role: 'system', content: channel.art_director_system_prompt },
-        { role: 'user', content: userText },
-      ],
-      maxTokens: 1600,
-      temperature: 0.9,
-    });
-    await recordUsage(ctx.pool, {
-      channelId: post.channel_id,
-      postId: post.id,
-      kind: 'text',
-      model,
-      usage: result.usage,
-      costRub: result.costRub,
-    });
-    return { spec: normalizeArtSpec(result.obj, fallbackPrompt), webResearch };
-  } catch (error) {
-    console.error(`content art direction failed: ${error?.message || error}`);
-    return { spec: normalizeArtSpec({}, fallbackPrompt), webResearch };
+  const userText = renderTemplate(channel.art_director_user_template, {
+    topic: post.topic,
+    title: generated.title || post.title || '',
+    text: String(generated.text || post.text || '').slice(0, 1200),
+    audience_profile: channel.audience_profile || '',
+    web_research: webResearch || '-',
+    history: historyForPrompt(history) || '[]',
+    image_size: channel.image_size || '1792x1024',
+    image_hint: generated.imagePrompt || post.image_prompt || post.topic,
+  });
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const result = await client.chatJson({
+        model,
+        messages: [
+          { role: 'system', content: channel.art_director_system_prompt },
+          { role: 'user', content: userText },
+        ],
+        maxTokens: 3200,
+        temperature: attempt === 1 ? 0.9 : 0.7,
+      });
+      const spec = normalizeArtSpec(result.obj, '');
+      if (!spec.prompt) throw new PlusVibeError('content.provider_invalid_json', 502);
+      await recordUsage(ctx.pool, {
+        channelId: post.channel_id,
+        postId: post.id,
+        kind: 'text',
+        model,
+        usage: result.usage,
+        costRub: result.costRub,
+      });
+      return { spec: normalizeArtSpec(result.obj, fallbackPrompt), webResearch };
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await sleep(1500);
+    }
   }
+  console.error(`content art direction failed: ${lastError?.message || lastError}`);
+  return { spec: normalizeArtSpec({}, fallbackPrompt), webResearch };
 }
 
 function composeImagePrompt(channel, spec) {
