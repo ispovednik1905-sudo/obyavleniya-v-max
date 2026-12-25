@@ -28,8 +28,9 @@ import type {
   ContentProviderInfo,
 } from '../types';
 import { useToast } from '../components/Toast';
+import RecurringAdminSection from './RecurringAdminSection';
 
-type Section = 'posts' | 'settings' | 'help';
+type Section = 'posts' | 'recurring' | 'settings' | 'help';
 type StatusFilter = 'all' | ContentPostStatus;
 
 type SettingsForm = {
@@ -731,6 +732,16 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
         </button>
         <button
           type="button"
+          className={section === 'recurring' ? 'active' : ''}
+          onClick={() => {
+            setDetail(null);
+            setSection('recurring');
+          }}
+        >
+          {t('content.section.recurring')}
+        </button>
+        <button
+          type="button"
           className={section === 'settings' ? 'active' : ''}
           onClick={() => setSection('settings')}
         >
@@ -989,6 +1000,8 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
           )}
         </div>
       ) : null}
+
+      {section === 'recurring' ? <RecurringAdminSection token={token} /> : null}
 
       {section === 'settings' && settingsForm && activeChannel ? (
         <div className="content-card">

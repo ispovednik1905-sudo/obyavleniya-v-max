@@ -35,6 +35,7 @@ import {
   runContentPlan,
   runContentRegenerateImage,
 } from './content/service.js';
+import { recurringTick } from './recurring.js';
 
 async function recordSyncLog(pool, entry) {
   await pool.query(
@@ -981,6 +982,13 @@ async function cleanupMedia(ctx) {
   const referenced = new Set(
     (await pool.query('SELECT file_path FROM media_assets')).rows.map((row) => path.resolve(row.file_path))
   );
+  const contentMedia = await pool.query(
+    `SELECT media_path FROM content_posts WHERE media_path IS NOT NULL
+     UNION SELECT media_path FROM recurring_posts WHERE media_path IS NOT NULL`
+  );
+  for (const row of contentMedia.rows) {
+    if (row.media_path) referenced.add(path.resolve(row.media_path));
+  }
   const entries = await fs.readdir(config.mediaDirectory, { withFileTypes: true }).catch(() => []);
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
   for (const entry of entries) {
@@ -1038,5 +1046,6 @@ export function createJobHandlers(ctx) {
         force: job.data.force,
       }),
     [JOB_NAMES.contentTick]: () => contentTick(ctx),
+    [JOB_NAMES.recurringTick]: () => recurringTick(ctx),
   };
 }

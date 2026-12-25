@@ -281,3 +281,26 @@ export type ContentProviderCheck = {
   balance?: number | null;
   raw?: unknown;
 };
+
+export type RecurringSlot = {
+  day: number;
+  time: string;
+};
+
+export type RecurringPost = {
+  id: number;
+  title: string;
+  text: string;
+  hasMedia: boolean;
+  mediaMime: string | null;
+  maxChatId: string;
+  timezone: string;
+  slots: RecurringSlot[];
+  enabled: boolean;
+  lastSlotKey: string | null;
+  lastMessageId: string | null;
+  lastPostedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
