@@ -16,6 +16,10 @@ export const JOB_NAMES = {
   deleteListing: 'delete_listing',
   cleanupMedia: 'cleanup_media',
   retention: 'retention',
+  contentPlan: 'content_plan',
+  contentGenerate: 'content_generate',
+  contentPublish: 'content_publish',
+  contentTick: 'content_tick',
 };
 
 export function createRedisConnection(config, options = {}) {
@@ -137,6 +141,36 @@ export async function enqueueDeleteListing(queue, { listingId, maxMessageId }) {
   );
 }
 
+export async function enqueueContentPlan(queue, { channelId, month }) {
+  const jobId = `content-plan-${channelId}-${String(month).replace(/[^0-9-]/g, '')}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.contentPlan,
+    { channelId: Number(channelId), month: String(month) },
+    { jobId, attempts: 1 }
+  );
+}
+
+export async function enqueueContentGenerate(queue, { postId, republish = false }) {
+  const jobId = `content-gen-${postId}${republish ? '-r' : ''}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.contentGenerate,
+    { postId: Number(postId), republish: Boolean(republish) },
+    { jobId, attempts: 1 }
+  );
+}
+
+export async function enqueueContentPublish(queue, { postId, republish = false, force = false }) {
+  const jobId = `content-pub-${postId}${republish ? '-r' : ''}${force ? '-f' : ''}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.contentPublish,
+    { postId: Number(postId), republish: Boolean(republish), force: Boolean(force) },
+    { jobId, attempts: 1 }
+  );
+}
+
 export async function scheduleRecurringJobs(queue) {
   await queue.upsertJobScheduler(
     'cleanup-media-hourly',
@@ -157,5 +191,10 @@ export async function scheduleRecurringJobs(queue) {
     'reconcile-mirror',
     { every: 60_000 },
     { name: JOB_NAMES.reconcileMirror, data: {} }
+  );
+  await queue.upsertJobScheduler(
+    'content-tick',
+    { every: 60_000 },
+    { name: JOB_NAMES.contentTick, data: {} }
   );
 }

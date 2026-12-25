@@ -225,7 +225,9 @@ export async function publishMaxMessage(
 
   const url = new URL(messagesUrl);
   url.searchParams.set('chat_id', String(chatId));
-  const body = JSON.stringify({ text, attachments, format });
+  const payload = { text, attachments };
+  if (format) payload.format = format;
+  const body = JSON.stringify(payload);
 
   await limiter(chatId);
   let lastError;
@@ -360,6 +362,44 @@ function maxApiOrigin(messagesUrl) {
   } catch {
     return 'https://platform-api2.max.ru';
   }
+}
+
+export async function pinMaxMessage({ chatId, messageId, notify = false }, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit } = options;
+  if (!token || !chatId || !messageId) {
+    throw new Error('MAX_BOT_TOKEN, chat ID and message ID are required');
+  }
+  await limiter(chatId);
+  const response = await fetchImpl(
+    `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}/pin`,
+    {
+      method: 'PUT',
+      headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_id: String(messageId), notify: Boolean(notify) }),
+    }
+  );
+  if (!response.ok) {
+    const error = new Error(`MAX pin failed: ${response.status} ${await response.text()}`);
+    error.status = response.status;
+    throw withRetryAfter(error, response);
+  }
+  return response.json().catch(() => null);
+}
+
+export async function unpinMaxMessage(chatId, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit } = options;
+  if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and chat ID are required');
+  await limiter(chatId);
+  const response = await fetchImpl(
+    `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}/pin`,
+    { method: 'DELETE', headers: authHeader(token) }
+  );
+  if (!response.ok && response.status !== 404) {
+    const error = new Error(`MAX unpin failed: ${response.status} ${await response.text()}`);
+    error.status = response.status;
+    throw withRetryAfter(error, response);
+  }
+  return true;
 }
 
 export async function getMaxChat(chatId, token, messagesUrl, options = {}) {

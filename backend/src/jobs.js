@@ -28,6 +28,12 @@ import {
   normalizeMirrorText,
 } from './channel-mirror.js';
 import { getEffectivePublishChatId } from './settings.js';
+import {
+  contentTick,
+  publishPostNow,
+  runContentGenerate,
+  runContentPlan,
+} from './content/service.js';
 
 async function recordSyncLog(pool, entry) {
   await pool.query(
@@ -1019,5 +1025,15 @@ export function createJobHandlers(ctx) {
     [JOB_NAMES.deleteListing]: (job) => handleDeleteListing(job, ctx),
     [JOB_NAMES.cleanupMedia]: () => cleanupMedia(ctx),
     [JOB_NAMES.retention]: () => retention(ctx),
+    [JOB_NAMES.contentPlan]: (job) =>
+      runContentPlan(ctx, { channelId: job.data.channelId, month: job.data.month }),
+    [JOB_NAMES.contentGenerate]: (job) =>
+      runContentGenerate(ctx, { postId: job.data.postId, republish: job.data.republish }),
+    [JOB_NAMES.contentPublish]: (job) =>
+      publishPostNow(ctx, job.data.postId, {
+        republish: job.data.republish,
+        force: job.data.force,
+      }),
+    [JOB_NAMES.contentTick]: () => contentTick(ctx),
   };
 }

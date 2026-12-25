@@ -31,6 +31,13 @@ export const appErrors = {
   listingDuplicate: (id) => fail('listing.duplicate', 409, 'Listing already exists', { id }),
   categoryNotFound: () => fail('validation.category', 400, 'Unknown category'),
   serviceUnavailable: (message = 'Service is unavailable') => fail('service.unavailable', 503, message),
+  contentChannelNotFound: () => fail('content.channel_not_found', 404, 'Content channel not found'),
+  contentPostNotFound: () => fail('content.post_not_found', 404, 'Content post not found'),
+  contentPostBusy: () => fail('content.post_busy', 409, 'Content post is busy'),
+  contentPostNotReady: () => fail('content.post_not_ready', 409, 'Content post is not ready'),
+  contentPlanExists: () => fail('content.plan_exists', 409, 'Content plan already exists'),
+  contentProviderNotConfigured: () =>
+    fail('content.provider_not_configured', 503, 'PlusVibeAPI key is not configured'),
   serverError: () => fail('server.error', 500, 'Internal server error'),
 };
 

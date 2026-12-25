@@ -1,0 +1,216 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import pg from 'pg';
+import sharp from 'sharp';
+import { createMediaStorage } from '../src/upload.js';
+import { testConfig } from './helpers.js';
+import {
+  publishPostNow,
+  runContentGenerate,
+  runContentPlan,
+} from '../src/content/service.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const skip = !databaseUrl;
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+async function startFakeMax() {
+  const calls = [];
+  let messageCounter = 0;
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const bodyBuffer = await readBody(req);
+    const text = bodyBuffer.toString('utf8');
+    let body = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+    }
+    calls.push({ method: req.method, path: url.pathname, query: url.search, body, bytes: bodyBuffer.length });
+    res.setHeader('content-type', 'application/json');
+    if (req.method === 'POST' && url.pathname === '/uploads') {
+      res.end(JSON.stringify({ url: `${origin}/upload-file` }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/upload-file') {
+      res.end(JSON.stringify({ token: 'image-token' }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/messages') {
+      messageCounter += 1;
+      res.end(JSON.stringify({ message: { body: { mid: `mid.test.${messageCounter}` } } }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/messages') {
+      res.end(JSON.stringify({ success: true }));
+      return;
+    }
+    if (req.method === 'PUT' && /^\/chats\/[^/]+\/pin$/.test(url.pathname)) {
+      res.end(JSON.stringify({ success: true }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ code: 'not_found' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const origin = `http://127.0.0.1:${address.port}`;
+  return { server, origin, calls };
+}
+
+test('content jobs: plan, generate, publish, pin and republish', { skip }, async (t) => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const mediaDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'obyavleniya-content-jobs-'));
+  const fakeMax = await startFakeMax();
+  const config = testConfig({
+    DATABASE_URL: databaseUrl,
+    MEDIA_DIRECTORY: mediaDirectory,
+    MAX_MESSAGES_URL: `${fakeMax.origin}/messages`,
+    MAX_UPLOAD_URL: `${fakeMax.origin}/uploads?type=image`,
+  });
+  const storage = createMediaStorage({ config });
+  await storage.ensureDirectories();
+  const png = await sharp({
+    create: { width: 1024, height: 1536, channels: 3, background: { r: 20, g: 40, b: 80 } },
+  })
+    .png()
+    .toBuffer();
+  const plusvibe = {
+    configured: true,
+    async chatJson({ messages }) {
+      if (messages?.[0]?.content === 'PLAN') {
+        const count = Number(/COUNT (\d+)/.exec(messages?.[1]?.content || '')?.[1] || 1);
+        return {
+          obj: {
+            topics: Array.from({ length: count }, (_, index) => ({
+              topic: `Topic ${index + 1}`,
+              ctype: index === 0 ? 'scheme' : index === 1 ? 'post' : 'screenshot',
+            })),
+          },
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+          costRub: 0.05,
+        };
+      }
+      return {
+        obj: { title: 'Generated title', text: 'A'.repeat(520), image_prompt: 'art prompt' },
+        usage: { prompt_tokens: 20, completion_tokens: 10 },
+        costRub: 0.1,
+      };
+    },
+    async generateImage() {
+      return { buffer: png, mimeType: 'image/png', costRub: 1.5 };
+    },
+  };
+  const ctx = { pool, config, storage, plusvibe, queue: null };
+  let channelId = null;
+
+  await t.after(async () => {
+    if (channelId) {
+      await pool.query('DELETE FROM content_usage WHERE channel_id = $1', [channelId]).catch(() => {});
+      await pool.query('DELETE FROM content_channels WHERE id = $1', [channelId]).catch(() => {});
+    }
+    await new Promise((resolve) => fakeMax.server.close(resolve));
+    await pool.end();
+    await fs.rm(mediaDirectory, { recursive: true, force: true }).catch(() => {});
+  });
+
+  const inserted = await pool.query(
+    `INSERT INTO content_channels
+       (title, max_chat_id, link, enabled, timezone, schedule_days, schedule_times,
+        posts_per_month, daily_cap, image_size, plan_system_prompt, plan_user_template,
+        post_system_prompt, post_user_template, manifest_note, image_style_prompt,
+        image_prompt_template, retry_delays, max_attempts)
+     VALUES ('Job test channel', '-999000222', 'https://max.ru/test', TRUE, 'Asia/Krasnoyarsk',
+             ARRAY[1,2,3,4,5,6,7]::SMALLINT[], ARRAY['10:00']::TEXT[],
+             3, 1, '1024x1536', 'PLAN', 'COUNT {{count}}', 'POST', 'POST {{topic}}', 'manifest',
+             'style', '{{style}} {{topic}} {{image_prompt}}', '0,0', 2)
+     RETURNING id`
+  );
+  channelId = Number(inserted.rows[0].id);
+
+  const plan = await runContentPlan(ctx, { channelId, month: '2099-02' });
+  assert.equal(plan.created, 3);
+  const postsResult = await pool.query(
+    'SELECT * FROM content_posts WHERE channel_id = $1 ORDER BY publish_at ASC',
+    [channelId]
+  );
+  assert.equal(postsResult.rows.length, 3);
+  const [first, , third] = postsResult.rows;
+  assert.equal(first.is_manifest, true);
+  assert.equal(first.ctype, 'post');
+  assert.equal(first.status, 'planned');
+  assert.equal(third.ctype, 'screenshot');
+
+  const generated = await runContentGenerate(ctx, { postId: Number(first.id) });
+  assert.equal(generated.ok, true);
+  const readyPost = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
+  assert.equal(readyPost.status, 'ready');
+  assert.equal(readyPost.text, 'A'.repeat(520));
+  assert.equal(readyPost.title, 'Generated title');
+  assert.ok(readyPost.media_path);
+  await fs.access(readyPost.media_path);
+  assert.equal(Number(readyPost.media_width), 1024);
+  assert.equal(Number(readyPost.media_height), 1536);
+
+  const published = await publishPostNow(ctx, Number(first.id));
+  assert.equal(published.ok, true);
+  const sentPost = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
+  assert.equal(sentPost.status, 'sent');
+  assert.equal(sentPost.max_message_id, 'mid.test.1');
+  assert.equal(sentPost.pinned, true);
+  const firstPublishCall = fakeMax.calls.find((call) => call.method === 'POST' && call.path === '/messages');
+  assert.equal(firstPublishCall.body.text, 'A'.repeat(520));
+  assert.equal(firstPublishCall.body.format, undefined);
+  assert.ok(firstPublishCall.query.includes('chat_id=-999000222'));
+  assert.ok(fakeMax.calls.some((call) => call.method === 'POST' && call.path === '/uploads'));
+  const pinCall = fakeMax.calls.find((call) => call.method === 'PUT' && call.path.endsWith('/pin'));
+  assert.equal(pinCall.body.message_id, 'mid.test.1');
+  assert.equal(pinCall.body.notify, false);
+
+  const republished = await publishPostNow(ctx, Number(first.id), { republish: true });
+  assert.equal(republished.ok, true);
+  assert.ok(
+    fakeMax.calls.some(
+      (call) => call.method === 'DELETE' && call.path === '/messages' && call.query.includes('mid.test.1')
+    )
+  );
+  const reposted = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
+  assert.equal(reposted.max_message_id, 'mid.test.2');
+
+  const screenshotGenerated = await runContentGenerate(ctx, { postId: Number(third.id) });
+  assert.equal(screenshotGenerated.ok, true);
+  const screenshotReady = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [third.id])).rows[0];
+  assert.equal(screenshotReady.status, 'ready');
+  assert.equal(screenshotReady.media_path, null);
+  const uploadsBefore = fakeMax.calls.filter((call) => call.path === '/uploads').length;
+  const screenshotPublished = await publishPostNow(ctx, Number(third.id));
+  assert.equal(screenshotPublished.ok, true);
+  const uploadsAfter = fakeMax.calls.filter((call) => call.path === '/uploads').length;
+  assert.equal(uploadsAfter, uploadsBefore);
+  const screenshotMessage = fakeMax.calls
+    .filter((call) => call.method === 'POST' && call.path === '/messages')
+    .at(-1);
+  assert.deepEqual(screenshotMessage.body.attachments, []);
+
+  const usage = await pool.query('SELECT kind, COUNT(*)::int AS count FROM content_usage WHERE channel_id = $1 GROUP BY kind', [
+    channelId,
+  ]);
+  const usageMap = Object.fromEntries(usage.rows.map((row) => [row.kind, row.count]));
+  assert.equal(usageMap.plan, 1);
+  assert.ok(usageMap.text >= 2);
+  assert.ok(usageMap.image >= 1);
+});

@@ -254,3 +254,101 @@ export const publishChatBodySchema = {
     chatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
   },
 };
+
+const contentChannelProperties = {
+  title: { type: 'string', minLength: 1, maxLength: 200 },
+  maxChatId: { type: 'string', pattern: '^-?\\d{1,30}$' },
+  link: { type: 'string', maxLength: 500 },
+  enabled: { type: 'boolean' },
+  timezone: { type: 'string', minLength: 1, maxLength: 64 },
+  scheduleDays: {
+    type: 'array',
+    maxItems: 7,
+    uniqueItems: true,
+    items: { type: 'integer', minimum: 1, maximum: 7 },
+  },
+  scheduleTimes: {
+    type: 'array',
+    maxItems: 24,
+    uniqueItems: true,
+    items: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+  },
+  postsPerMonth: { type: 'integer', minimum: 0, maximum: 1000 },
+  dailyCap: { type: 'integer', minimum: 0, maximum: 100 },
+  imageSize: { type: 'string', pattern: '^\\d{2,5}x\\d{2,5}$' },
+  planModel: { type: 'string', maxLength: 200 },
+  textModel: { type: 'string', maxLength: 200 },
+  imageModel: { type: 'string', maxLength: 200 },
+  brandBrief: { type: 'string', maxLength: 20000 },
+  planSystemPrompt: { type: 'string', maxLength: 10000 },
+  planUserTemplate: { type: 'string', maxLength: 5000 },
+  postSystemPrompt: { type: 'string', maxLength: 20000 },
+  postUserTemplate: { type: 'string', maxLength: 5000 },
+  manifestNote: { type: 'string', maxLength: 2000 },
+  imageStylePrompt: { type: 'string', maxLength: 2000 },
+  imagePromptTemplate: { type: 'string', maxLength: 2000 },
+  stopPhrases: {
+    type: 'array',
+    maxItems: 100,
+    items: { type: 'string', maxLength: 200 },
+  },
+  schemeLabels: {
+    type: 'array',
+    maxItems: 10,
+    items: { type: 'string', maxLength: 64 },
+  },
+  generationLeadHours: { type: 'integer', minimum: 1, maximum: 168 },
+  retryDelays: { type: 'string', pattern: '^(\\d+(,\\d+)*)?$', maxLength: 100 },
+  maxAttempts: { type: 'integer', minimum: 1, maximum: 10 },
+  staleAfterMinutes: { type: 'integer', minimum: 5, maximum: 10080 },
+};
+
+export const contentChannelBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'maxChatId'],
+  properties: contentChannelProperties,
+};
+
+export const contentChannelPatchSchema = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: contentChannelProperties,
+};
+
+export const contentPlanBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['channelId', 'month'],
+  properties: {
+    channelId: { type: 'integer', minimum: 1 },
+    month: { type: 'string', pattern: '^\\d{4}-(0[1-9]|1[0-2])$' },
+  },
+};
+
+export const contentPostPatchSchema = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: {
+    topic: { type: 'string', minLength: 1, maxLength: 255 },
+    title: { type: 'string', maxLength: 200 },
+    text: { type: 'string', maxLength: 4000 },
+    ctype: { type: 'string', enum: ['post', 'screenshot', 'scheme'] },
+  },
+};
+
+export const contentNotificationReadSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    channelId: { type: 'integer', minimum: 1 },
+    ids: {
+      type: 'array',
+      maxItems: 500,
+      items: { type: 'integer', minimum: 1 },
+    },
+    all: { type: 'boolean' },
+  },
+};
