@@ -6,6 +6,8 @@ import {
   contentNotificationReadSchema,
   contentPlanBodySchema,
   contentPostPatchSchema,
+  recurringPostBodySchema,
+  recurringPostPatchSchema,
 } from '../schemas.js';
 import { deleteMaxMessage, unpinMaxMessage } from '../max.js';
 import {
@@ -16,6 +18,7 @@ import {
 } from '../queue.js';
 import { isPathInside } from '../upload.js';
 import { isValidTimezone } from '../content/scheduling.js';
+import { normalizeSlots, publishRecurringNow } from '../recurring.js';
 import {
   loadChannel,
   loadPost,
@@ -161,6 +164,26 @@ function postDetailResponse(row, versions) {
       hasMedia: Boolean(version.media_path),
       createdAt: version.created_at,
     })),
+  };
+}
+
+function recurringResponse(row) {
+  return {
+    id: Number(row.id),
+    title: row.title || '',
+    text: row.text || '',
+    hasMedia: Boolean(row.media_path),
+    mediaMime: row.media_mime || null,
+    maxChatId: row.max_chat_id,
+    timezone: row.timezone,
+    slots: normalizeSlots(row.slots),
+    enabled: Boolean(row.enabled),
+    lastSlotKey: row.last_slot_key || null,
+    lastMessageId: row.last_message_id || null,
+    lastPostedAt: row.last_posted_at,
+    lastError: row.last_error || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -713,5 +736,146 @@ export function registerContentRoutes(app, ctx) {
       params: { channelId, month },
     });
     return reply.code(202).send({ queued: true, channelId, month });
+  });
+
+  // Recurring scheduled posts (e.g. weekly promo)
+  app.get('/api/admin/content/recurring', async (request) => {
+    await admin(request);
+    const result = await pool.query('SELECT * FROM recurring_posts ORDER BY id DESC');
+    return { posts: result.rows.map(recurringResponse) };
+  });
+
+  app.post(
+    '/api/admin/content/recurring',
+    { schema: { body: recurringPostBodySchema } },
+    async (request, reply) => {
+      const authInfo = await admin(request);
+      const body = request.body;
+      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+        throw appErrors.validationField('timezone', 'Invalid timezone');
+      }
+      const result = await pool.query(
+        `INSERT INTO recurring_posts (title, text, max_chat_id, timezone, slots, enabled)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+         RETURNING *`,
+        [
+          body.title || '',
+          body.text,
+          body.maxChatId,
+          body.timezone || 'Asia/Krasnoyarsk',
+          JSON.stringify(normalizeSlots(body.slots)),
+          body.enabled ?? true,
+        ]
+      );
+      await logAction(authInfo, 'recurring.created', 'recurring_post', result.rows[0].id, {
+        maxChatId: body.maxChatId,
+      });
+      return reply.code(201).send({ post: recurringResponse(result.rows[0]) });
+    }
+  );
+
+  app.patch(
+    '/api/admin/content/recurring/:id',
+    { schema: { body: recurringPostPatchSchema } },
+    async (request) => {
+      const authInfo = await admin(request);
+      const id = Number(request.params.id);
+      const body = request.body;
+      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+        throw appErrors.validationField('timezone', 'Invalid timezone');
+      }
+      const fields = [];
+      const values = [];
+      const add = (column, value) => {
+        values.push(value);
+        fields.push(`${column} = $${values.length}`);
+      };
+      if (body.title !== undefined) add('title', body.title);
+      if (body.text !== undefined) add('text', body.text);
+      if (body.maxChatId !== undefined) add('max_chat_id', body.maxChatId);
+      if (body.timezone !== undefined) add('timezone', body.timezone);
+      if (body.slots !== undefined) add('slots', JSON.stringify(normalizeSlots(body.slots)));
+      if (body.enabled !== undefined) add('enabled', body.enabled);
+      if (!fields.length) throw appErrors.validation();
+      fields.push('updated_at = NOW()');
+      values.push(id);
+      const result = await pool.query(
+        `UPDATE recurring_posts SET ${fields.join(', ')} WHERE id = $${values.length} RETURNING *`,
+        values
+      );
+      if (!result.rows.length) throw fail('recurring.not_found', 404, 'Recurring post not found');
+      await logAction(authInfo, 'recurring.updated', 'recurring_post', id, {
+        fields: Object.keys(body),
+      });
+      return { post: recurringResponse(result.rows[0]) };
+    }
+  );
+
+  app.delete('/api/admin/content/recurring/:id', async (request) => {
+    const authInfo = await admin(request);
+    const id = Number(request.params.id);
+    const existing = await pool.query('SELECT * FROM recurring_posts WHERE id = $1', [id]);
+    if (!existing.rows.length) throw fail('recurring.not_found', 404, 'Recurring post not found');
+    await pool.query('DELETE FROM recurring_posts WHERE id = $1', [id]);
+    if (existing.rows[0].media_path && storage) {
+      await storage.removeFile(existing.rows[0].media_path).catch(() => {});
+    }
+    await logAction(authInfo, 'recurring.deleted', 'recurring_post', id);
+    return { ok: true };
+  });
+
+  app.post('/api/admin/content/recurring/:id/run', async (request) => {
+    const authInfo = await admin(request);
+    const id = Number(request.params.id);
+    try {
+      const result = await publishRecurringNow(ctx, id);
+      if (!result) throw fail('recurring.not_found', 404, 'Recurring post not found');
+      await logAction(authInfo, 'recurring.run', 'recurring_post', id);
+      return { ok: true, mid: result.mid };
+    } catch (error) {
+      if (error?.code === 'recurring.not_found') throw error;
+      throw fail('recurring.run_failed', 502, String(error?.message || error));
+    }
+  });
+
+  app.post('/api/admin/content/recurring/:id/media', async (request, reply) => {
+    const authInfo = await admin(request);
+    const id = Number(request.params.id);
+    const existing = await pool.query('SELECT * FROM recurring_posts WHERE id = $1', [id]);
+    if (!existing.rows.length) throw fail('recurring.not_found', 404, 'Recurring post not found');
+    const file = await request.file();
+    if (!file || !file.file) {
+      return reply.code(400).send({ code: 'validation.screenshot', message: 'Image file is required' });
+    }
+    const processed = await storage.processImage(file.file);
+    const oldPath = existing.rows[0].media_path;
+    const result = await pool.query(
+      'UPDATE recurring_posts SET media_path = $2, media_mime = $3, updated_at = NOW() WHERE id = $1 RETURNING *',
+      [id, processed.filePath, processed.mimeType]
+    );
+    if (oldPath && oldPath !== processed.filePath) {
+      await storage.removeFile(oldPath).catch(() => {});
+    }
+    await logAction(authInfo, 'recurring.media', 'recurring_post', id);
+    return { post: recurringResponse(result.rows[0]) };
+  });
+
+  app.get('/api/admin/content/recurring/:id/media', async (request, reply) => {
+    await admin(request);
+    const id = Number(request.params.id);
+    const result = await pool.query('SELECT media_path, media_mime FROM recurring_posts WHERE id = $1', [id]);
+    const row = result.rows[0];
+    if (!row || !row.media_path || !isPathInside(config.mediaDirectory, row.media_path)) {
+      throw appErrors.mediaMissing();
+    }
+    try {
+      await fs.promises.access(row.media_path);
+    } catch {
+      throw appErrors.mediaMissing();
+    }
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Cache-Control', 'private, max-age=0, no-store');
+    reply.type(row.media_mime || 'image/jpeg');
+    return reply.send(fs.createReadStream(row.media_path));
   });
 }

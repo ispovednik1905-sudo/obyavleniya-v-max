@@ -21,6 +21,7 @@ export const JOB_NAMES = {
   contentRegenerateImage: 'content_regenerate_image',
   contentPublish: 'content_publish',
   contentTick: 'content_tick',
+  recurringTick: 'recurring_tick',
 };
 
 export function createRedisConnection(config, options = {}) {
@@ -207,5 +208,10 @@ export async function scheduleRecurringJobs(queue) {
     'content-tick',
     { every: 60_000 },
     { name: JOB_NAMES.contentTick, data: {} }
+  );
+  await queue.upsertJobScheduler(
+    'recurring-tick',
+    { every: 60_000 },
+    { name: JOB_NAMES.recurringTick, data: {} }
   );
 }

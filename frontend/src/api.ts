@@ -25,6 +25,7 @@ import type {
   ModerationRule,
   PaginatedListings,
   PublicConfig,
+  RecurringPost,
   SyncLog,
   SyncRule,
   VkGroup,
@@ -411,6 +412,85 @@ export async function markContentNotificationsRead(
     method: 'POST',
     body: JSON.stringify(body),
   });
+}
+
+export async function getRecurringPosts(
+  token: string | null
+): Promise<{ posts: RecurringPost[] }> {
+  return adminRequest(token, '/admin/content/recurring');
+}
+
+export async function createRecurringPost(
+  token: string | null,
+  body: {
+    title?: string;
+    text: string;
+    maxChatId: string;
+    timezone?: string;
+    slots?: { day: number; time: string }[];
+    enabled?: boolean;
+  }
+): Promise<{ post: RecurringPost }> {
+  return adminRequest(token, '/admin/content/recurring', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateRecurringPost(
+  token: string | null,
+  id: number,
+  patch: Record<string, unknown>
+): Promise<{ post: RecurringPost }> {
+  return adminRequest(token, `/admin/content/recurring/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteRecurringPost(
+  token: string | null,
+  id: number
+): Promise<{ ok: boolean }> {
+  return adminRequest(token, `/admin/content/recurring/${id}`, { method: 'DELETE' });
+}
+
+export async function runRecurringPost(
+  token: string | null,
+  id: number
+): Promise<{ ok: boolean; mid: string }> {
+  return adminRequest(token, `/admin/content/recurring/${id}/run`, { method: 'POST' });
+}
+
+export async function uploadRecurringMedia(
+  token: string | null,
+  id: number,
+  file: File
+): Promise<{ post: RecurringPost }> {
+  const form = new FormData();
+  form.append('file', file);
+  return adminRequest(token, `/admin/content/recurring/${id}/media`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function fetchRecurringMedia(token: string | null, id: number): Promise<Blob> {
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : initDataHeaders();
+  let response: Response;
+  try {
+    response = await fetch(`${API}/admin/content/recurring/${id}/media`, { headers });
+  } catch (cause) {
+    if (isAbortError(cause)) throw cause;
+    throw new ApiError('network', 'Network request failed');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.code || 'server.error', body?.message || `HTTP ${response.status}`);
+  }
+  return response.blob();
 }
 
 export async function fetchContentPostMedia(token: string | null, postId: number): Promise<Blob> {
