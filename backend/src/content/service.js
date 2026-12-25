@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
+import sharp from 'sharp';
 import { uploadImage, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from '../max.js';
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
@@ -20,6 +22,13 @@ import { enqueueContentGenerate, enqueueContentPublish } from '../queue.js';
 const ADMIN_THRESHOLD_SHORT_SIDE = 720;
 const GENERATION_RETRY_BASE_MS = 5 * 60 * 1000;
 const PLAN_BATCH_SIZE = 12;
+const IMAGE_ATTEMPTS = 3;
+const COLOR_SIMILARITY_THRESHOLD = 45;
+const RESEARCH_TTL_DAYS = 7;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 const FEWSHOT_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fewshot');
 const FEWSHOT_FILES = [
   'context_window.jpg',
@@ -101,7 +110,11 @@ export async function loadPostWithChannel(pool, postId) {
             c.timezone, c.image_size, c.plan_model, c.text_model, c.image_model,
             c.post_system_prompt, c.post_user_template, c.manifest_note,
             c.image_style_prompt, c.image_prompt_template, c.stop_phrases, c.scheme_labels,
-            c.retry_delays, c.max_attempts, c.stale_after_minutes, c.use_fewshot
+            c.retry_delays, c.max_attempts, c.stale_after_minutes, c.use_fewshot,
+            c.audience_profile, c.web_analysis_enabled, c.vision_model,
+            c.search_query_template, c.art_director_system_prompt, c.art_director_user_template,
+            c.image_prompt_suffix, c.image_text_template, c.image_no_text_template,
+            c.vision_check_prompt, c.image_correction_template, c.palette_correction_prompt
      FROM content_posts p
      JOIN content_channels c ON c.id = p.channel_id
      WHERE p.id = $1`,
@@ -137,7 +150,8 @@ async function saveGeneratedPost(db, post, generated, media, version) {
     `UPDATE content_posts
      SET title = $2, text = $3, media_path = $4, media_mime = $5,
          media_width = $6, media_height = $7, version = $8, status = 'ready',
-         image_prompt = $9, error = NULL, retry_at = NULL, generation_attempts = 0,
+         image_prompt = $9, image_text = $10, image_meta = $11::jsonb,
+         error = NULL, retry_at = NULL, generation_attempts = 0,
          generated_at = NOW(), updated_at = NOW()
      WHERE id = $1`,
     [
@@ -150,6 +164,8 @@ async function saveGeneratedPost(db, post, generated, media, version) {
       media?.height || null,
       version,
       generated.imagePrompt || '',
+      generated.imageText || '',
+      JSON.stringify(generated.imageMeta || {}),
     ]
   );
   const saved = await db.query('SELECT * FROM content_posts WHERE id = $1', [post.id]);
@@ -313,6 +329,360 @@ export async function runContentPlan(ctx, { channelId, month }) {
   return { created, month, channelId };
 }
 
+async function loadImageHistory(ctx, channelId, excludePostId) {
+  const result = await ctx.pool.query(
+    `SELECT id, topic, image_meta
+     FROM content_posts
+     WHERE channel_id = $1 AND id <> $2 AND ctype = 'post'
+       AND status IN ('ready', 'sent') AND image_meta <> '{}'::jsonb
+     ORDER BY generated_at DESC NULLS LAST, id DESC
+     LIMIT 6`,
+    [channelId, excludePostId]
+  );
+  return result.rows;
+}
+
+function historyForPrompt(rows) {
+  const compact = rows.map((row) => {
+    const meta = row.image_meta && typeof row.image_meta === 'object' ? row.image_meta : {};
+    const art = meta.art && typeof meta.art === 'object' ? meta.art : {};
+    return {
+      topic: row.topic,
+      people_count: art.peopleCount ?? null,
+      people: Array.isArray(art.people) ? art.people : [],
+      scene: art.scene || '',
+      palette: art.palette || '',
+      dominant_colors: Array.isArray(art.dominantColors) ? art.dominantColors : [],
+      text_on_image: art.textOnImage || '',
+      color_mean: Array.isArray(meta.colorMean) ? meta.colorMean : null,
+    };
+  });
+  return JSON.stringify(compact).slice(0, 2500);
+}
+
+function previousPalettes(rows) {
+  return rows
+    .map((row) => {
+      const art = row.image_meta?.art || {};
+      return art.palette || (Array.isArray(art.dominantColors) ? art.dominantColors.join(', ') : '');
+    })
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
+function previousColors(rows) {
+  return rows
+    .map((row) => row.image_meta?.colorMean)
+    .filter((value) => Array.isArray(value) && value.length === 3)
+    .slice(0, 5);
+}
+
+async function computeColorMean(buffer) {
+  const stats = await sharp(buffer).stats();
+  return stats.channels.slice(0, 3).map((channel) => Math.round(channel.mean));
+}
+
+function colorDistance(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < 3 || b.length < 3) return Infinity;
+  return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+}
+
+async function getWebResearch(ctx, { channel, post, generated }) {
+  if (!channel.web_analysis_enabled) return '';
+  const client = providerClient(ctx);
+  if (!client.configured || !client.searchWeb) return '';
+  const query =
+    renderTemplate(channel.search_query_template, {
+      topic: post.topic,
+      title: generated.title || post.title || '',
+      audience: String(channel.audience_profile || '').slice(0, 200),
+    })
+      .trim()
+      .slice(0, 1000) || post.topic;
+  const cacheKey = crypto.createHash('sha256').update(query.toLowerCase()).digest('hex');
+  try {
+    const cached = await ctx.pool.query(
+      `SELECT summary FROM content_research
+       WHERE channel_id = $1 AND cache_key = $2
+         AND created_at > NOW() - ($3::double precision * INTERVAL '1 day')`,
+      [post.channel_id, cacheKey, RESEARCH_TTL_DAYS]
+    );
+    if (cached.rows[0]) return cached.rows[0].summary || '';
+    const search = await client.searchWeb(query, { num: 5, region: 'ru' });
+    const results = Array.isArray(search.results) ? search.results : [];
+    const summary = results
+      .map((item, index) => `${index + 1}. ${item.title}: ${item.snippet}`)
+      .join('\n')
+      .slice(0, 2000);
+    await ctx.pool.query(
+      `INSERT INTO content_research (channel_id, cache_key, query, results, summary, cost_rub)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+       ON CONFLICT (channel_id, cache_key) DO UPDATE
+         SET query = EXCLUDED.query, results = EXCLUDED.results, summary = EXCLUDED.summary,
+             cost_rub = EXCLUDED.cost_rub, created_at = NOW()`,
+      [post.channel_id, cacheKey, query, JSON.stringify(results), summary, search.costRub ?? null]
+    );
+    await recordUsage(ctx.pool, {
+      channelId: post.channel_id,
+      postId: post.id,
+      kind: 'search',
+      model: 'plusvibe-search-turbo',
+      costRub: search.costRub,
+    });
+    return summary;
+  } catch (error) {
+    console.error(`content web research failed: ${error?.message || error}`);
+    return '';
+  }
+}
+
+function normalizeArtSpec(obj, fallbackPrompt) {
+  const source = obj && typeof obj === 'object' ? obj : {};
+  const peopleCount = Math.max(0, Math.min(4, Math.trunc(Number(source.people_count) || 0)));
+  let people = Array.isArray(source.people)
+    ? source.people.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 4)
+    : [];
+  if (peopleCount === 0) people = [];
+  if (peopleCount > 0 && !people.length) people = ['человек из описания поста'];
+  let textOnImage = String(source.text_on_image ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^["«»'`]+|["«»'`]+$/g, '')
+    .trim();
+  if (textOnImage) {
+    const words = textOnImage.split(/\s+/).filter(Boolean);
+    if (words.length > 6) textOnImage = words.slice(0, 6).join(' ');
+    textOnImage = textOnImage.slice(0, 64);
+  }
+  return {
+    subject: String(source.subject || '').trim(),
+    peopleCount,
+    people,
+    scene: String(source.scene || '').trim(),
+    palette: String(source.palette || '').trim(),
+    dominantColors: Array.isArray(source.dominant_colors)
+      ? source.dominant_colors.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 4)
+      : [],
+    textOnImage,
+    prompt: String(source.prompt || '').trim() || fallbackPrompt,
+  };
+}
+
+function fallbackImagePrompt(channel, post, generated) {
+  return renderTemplate(channel.image_prompt_template, {
+    style: channel.image_style_prompt,
+    topic: post.topic,
+    image_prompt: generated.imagePrompt || post.topic,
+  });
+}
+
+async function buildArtDirection(ctx, { channel, post, generated, history }) {
+  const client = providerClient(ctx);
+  const model = effectiveModel(channel, 'text_model', ctx.config.plusvibeTextModel);
+  const webResearch = await getWebResearch(ctx, { channel, post, generated });
+  const fallbackPrompt = fallbackImagePrompt(channel, post, generated);
+  if (!client.configured || !channel.art_director_system_prompt) {
+    return { spec: normalizeArtSpec({}, fallbackPrompt), webResearch };
+  }
+  try {
+    const userText = renderTemplate(channel.art_director_user_template, {
+      topic: post.topic,
+      title: generated.title || post.title || '',
+      text: String(generated.text || post.text || '').slice(0, 1200),
+      audience_profile: channel.audience_profile || '',
+      web_research: webResearch || '-',
+      history: historyForPrompt(history) || '[]',
+      image_size: channel.image_size || '1792x1024',
+      image_hint: generated.imagePrompt || post.image_prompt || post.topic,
+    });
+    const result = await client.chatJson({
+      model,
+      messages: [
+        { role: 'system', content: channel.art_director_system_prompt },
+        { role: 'user', content: userText },
+      ],
+      maxTokens: 1600,
+      temperature: 0.9,
+    });
+    await recordUsage(ctx.pool, {
+      channelId: post.channel_id,
+      postId: post.id,
+      kind: 'text',
+      model,
+      usage: result.usage,
+      costRub: result.costRub,
+    });
+    return { spec: normalizeArtSpec(result.obj, fallbackPrompt), webResearch };
+  } catch (error) {
+    console.error(`content art direction failed: ${error?.message || error}`);
+    return { spec: normalizeArtSpec({}, fallbackPrompt), webResearch };
+  }
+}
+
+function composeImagePrompt(channel, spec) {
+  const suffix = renderTemplate(channel.image_prompt_suffix, {
+    style: channel.image_style_prompt,
+  });
+  const textBlock = spec.textOnImage
+    ? renderTemplate(channel.image_text_template, { text: spec.textOnImage })
+    : channel.image_no_text_template;
+  return `${spec.prompt}${suffix}${textBlock ? `\n${textBlock}` : ''}`;
+}
+
+async function runVisionCheck(ctx, { channel, post, spec, image, history }) {
+  const client = providerClient(ctx);
+  if (!client.configured || !client.visionJson || !channel.vision_check_prompt) return null;
+  const model = effectiveModel(channel, 'vision_model', ctx.config.plusvibeVisionModel);
+  const expected = {
+    people_count: spec.peopleCount,
+    people: spec.people,
+    subject: spec.subject,
+    scene: spec.scene,
+    palette: spec.palette,
+    dominant_colors: spec.dominantColors,
+    text_on_image: spec.textOnImage,
+    previous_palettes: previousPalettes(history),
+  };
+  try {
+    const prompt = renderTemplate(channel.vision_check_prompt, {
+      expected: JSON.stringify(expected),
+    });
+    const result = await client.visionJson({
+      model,
+      prompt,
+      image: { buffer: image.buffer, mimeType: image.mimeType || 'image/jpeg' },
+      maxTokens: 700,
+    });
+    await recordUsage(ctx.pool, {
+      channelId: post.channel_id,
+      postId: post.id,
+      kind: 'vision',
+      model,
+      usage: result.usage,
+      costRub: result.costRub,
+    });
+    const obj = result.obj && typeof result.obj === 'object' ? result.obj : {};
+    const issues = Array.isArray(obj.issues)
+      ? obj.issues.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
+    return { matches: obj.matches !== false, issues, raw: obj };
+  } catch (error) {
+    console.error(`content vision check failed: ${error?.message || error}`);
+    return null;
+  }
+}
+
+async function generatePostCover(ctx, { channel, post, generated, history }) {
+  const storage = ctx.storage;
+  const client = providerClient(ctx);
+  const model = effectiveModel(channel, 'image_model', ctx.config.plusvibeImageModel);
+  const referenceImages = channel.use_fewshot ? await loadFewshotReferences() : [];
+  const size = channel.image_size || '1792x1024';
+  const { spec, webResearch } = await buildArtDirection(ctx, { channel, post, generated, history });
+  const basePrompt = composeImagePrompt(channel, spec);
+  const prevColors = previousColors(history);
+  let correctionNotes = [];
+  let lastError = null;
+  for (let attempt = 1; attempt <= IMAGE_ATTEMPTS; attempt += 1) {
+    let prompt = basePrompt;
+    if (correctionNotes.length) {
+      prompt = `${basePrompt}\n\n${renderTemplate(channel.image_correction_template, {
+        issues: correctionNotes.join('; '),
+      })}`;
+    }
+    let image;
+    try {
+      image = await client.generateImage({ model, prompt, size, referenceImages });
+    } catch (error) {
+      lastError = error;
+      if (attempt < IMAGE_ATTEMPTS) {
+        await sleep(2000 * attempt);
+        continue;
+      }
+      throw error instanceof PlusVibeError
+        ? error
+        : new PlusVibeError('content.image_failed', 502, String(error?.message || error));
+    }
+    await recordUsage(ctx.pool, {
+      channelId: post.channel_id,
+      postId: post.id,
+      kind: 'image',
+      model,
+      costRub: image.costRub,
+    });
+    let metadata = null;
+    try {
+      metadata = await sharp(image.buffer).metadata();
+    } catch {
+      // metadata stays null for unreadable images
+    }
+    const shortSide = Math.min(Number(metadata?.width) || 0, Number(metadata?.height) || 0);
+    if (shortSide < ADMIN_THRESHOLD_SHORT_SIDE) {
+      correctionNotes = ['image_too_small'];
+      if (attempt < IMAGE_ATTEMPTS) continue;
+      throw new PlusVibeError('content.image_failed', 502);
+    }
+    const colorMean = await computeColorMean(image.buffer).catch(() => null);
+    const tooSimilar =
+      colorMean && prevColors.some((previous) => colorDistance(colorMean, previous) < COLOR_SIMILARITY_THRESHOLD);
+    const qa = await runVisionCheck(ctx, { channel, post, spec, image, history });
+    const issues = qa ? [...qa.issues] : [];
+    let matches = qa ? qa.matches : true;
+    if (tooSimilar) {
+      matches = false;
+      const paletteNote = channel.palette_correction_prompt || 'palette_too_similar';
+      issues.push(paletteNote);
+      correctionNotes = issues;
+    }
+    if (!matches && !tooSimilar) correctionNotes = issues;
+    if (!matches && attempt < IMAGE_ATTEMPTS) continue;
+    try {
+      const processed = await storage.processImage(Readable.from(image.buffer));
+      const imageMeta = {
+        art: spec,
+        vision: qa?.raw || null,
+        colorMean,
+        attempts: attempt,
+        webResearchUsed: Boolean(webResearch),
+        issues: matches ? [] : issues,
+        qaPassed: matches,
+      };
+      if (!matches) {
+        await notify(ctx.pool, {
+          channelId: post.channel_id,
+          postId: post.id,
+          level: 'warning',
+          code: 'image_quality_warning',
+          params: {
+            channelId: post.channel_id,
+            postId: post.id,
+            topic: post.topic,
+            issues: issues.join('; ').slice(0, 300),
+          },
+        });
+      }
+      return {
+        path: processed.filePath,
+        mimeType: processed.mimeType,
+        width: processed.width,
+        height: processed.height,
+        bytes: processed.bytes,
+        imageText: spec.textOnImage,
+        finalPrompt: basePrompt,
+        imageMeta,
+      };
+    } catch (error) {
+      lastError = error;
+      if (attempt < IMAGE_ATTEMPTS) continue;
+      throw new PlusVibeError('content.image_failed', 502, String(error?.message || error));
+    }
+  }
+  throw lastError instanceof PlusVibeError
+    ? lastError
+    : new PlusVibeError('content.image_failed', 502, String(lastError?.message || 'image failed'));
+}
+
 async function generateMediaForPost(ctx, { channel, post, generated }) {
   if (post.ctype === 'screenshot') {
     if (post.media_path) {
@@ -328,6 +698,10 @@ async function generateMediaForPost(ctx, { channel, post, generated }) {
   }
   const storage = ctx.storage;
   if (!storage) throw new PlusVibeError('content.storage_missing', 500);
+  if (post.ctype === 'post') {
+    const history = await loadImageHistory(ctx, post.channel_id, post.id);
+    return generatePostCover(ctx, { channel, post, generated, history });
+  }
   let buffer;
   if (post.ctype === 'scheme') {
     let width = 1024;
@@ -343,34 +717,6 @@ async function generateMediaForPost(ctx, { channel, post, generated }) {
       width,
       height,
     });
-  } else {
-    const client = providerClient(ctx);
-    const model = effectiveModel(channel, 'image_model', ctx.config.plusvibeImageModel);
-    const prompt = renderTemplate(channel.image_prompt_template, {
-      style: channel.image_style_prompt,
-      topic: post.topic,
-      image_prompt: generated.imagePrompt || post.topic,
-    });
-    try {
-      const referenceImages = channel.use_fewshot ? await loadFewshotReferences() : [];
-      const image = await client.generateImage({
-        model,
-        prompt,
-        size: channel.image_size || '1024x1536',
-        referenceImages,
-      });
-      buffer = image.buffer;
-      await recordUsage(ctx.pool, {
-        channelId: post.channel_id,
-        postId: post.id,
-        kind: 'image',
-        model,
-        costRub: image.costRub,
-      });
-    } catch (error) {
-      if (error instanceof PlusVibeError) throw error;
-      throw new PlusVibeError('content.image_failed', 502, String(error?.message || error));
-    }
   }
   const processed = await storage.processImage(Readable.from(buffer));
   if (Math.min(Number(processed.width) || 0, Number(processed.height) || 0) < ADMIN_THRESHOLD_SHORT_SIDE) {
@@ -641,6 +987,9 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
       post,
       generated,
     });
+    if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
+    if (media?.imageText !== undefined) generated.imageText = media.imageText;
+    if (media?.imageMeta) generated.imageMeta = media.imageMeta;
     const db = await pool.connect();
     let saved;
     try {
@@ -699,7 +1048,11 @@ export async function runContentRegenerateImage(ctx, { postId } = {}) {
     [postId]
   );
   try {
-    const generated = { imagePrompt: post.image_prompt || post.title || post.topic };
+    const generated = {
+      imagePrompt: post.image_prompt || post.title || post.topic,
+      title: post.title || post.topic,
+      text: post.text || '',
+    };
     const media = await generateMediaForPost(ctx, { channel: post, post, generated });
     if (!media) throw new PlusVibeError('content.image_failed', 502);
     const db = await pool.connect();
@@ -716,10 +1069,21 @@ export async function runContentRegenerateImage(ctx, { postId } = {}) {
       const updated = await db.query(
         `UPDATE content_posts
          SET media_path = $2, media_mime = $3, media_width = $4, media_height = $5,
-             version = $6, status = 'ready', error = NULL, retry_at = NULL, updated_at = NOW()
+             version = $6, status = 'ready', error = NULL, retry_at = NULL, updated_at = NOW(),
+             image_prompt = $7, image_text = $8, image_meta = $9::jsonb
          WHERE id = $1
          RETURNING *`,
-        [postId, media.path, media.mimeType, media.width, media.height, nextVersion]
+        [
+          postId,
+          media.path,
+          media.mimeType,
+          media.width,
+          media.height,
+          nextVersion,
+          media.finalPrompt || post.image_prompt || '',
+          media.imageText || '',
+          JSON.stringify(media.imageMeta || {}),
+        ]
       );
       saved = updated.rows[0];
       await snapshotVersion(db, saved);

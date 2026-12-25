@@ -413,6 +413,21 @@ export const ru: Record<string, string> = {
   'content.settings.staleMinutes': 'Зависшая отправка считается ошибкой через, мин',
   'content.settings.imageSize': 'Размер иллюстраций (например 1792x1024)',
   'content.settings.useFewshot': 'Использовать few-shot референсы (фотореалистичные обложки)',
+  'content.settings.webAnalysis': 'Анализировать тренды через веб-поиск PlusVibeAPI (Turbo)',
+  'content.settings.searchQueryTemplate': 'Шаблон поискового запроса ({{topic}}, {{title}}, {{audience}})',
+  'content.settings.audience': 'Аудитория и арт-директор',
+  'content.settings.audienceProfile': 'Профиль целевой аудитории',
+  'content.settings.visionModel': 'Vision-модель проверки обложек',
+  'content.settings.artDirector': 'Арт-директор и QA обложек',
+  'content.settings.artDirectorSystemPrompt': 'Системный промпт арт-директора',
+  'content.settings.artDirectorUserTemplate':
+    'Шаблон запроса арт-директора ({{topic}}, {{title}}, {{text}}, {{audience_profile}}, {{web_research}}, {{history}}, {{image_size}}, {{image_hint}})',
+  'content.settings.imagePromptSuffix': 'Суффикс промпта картинки ({{style}})',
+  'content.settings.imageTextTemplate': 'Текст на обложке ({{text}})',
+  'content.settings.imageNoTextTemplate': 'Без текста на обложке',
+  'content.settings.visionCheckPrompt': 'Промпт QA-проверки обложки ({{expected}})',
+  'content.settings.imageCorrectionTemplate': 'Шаблон исправления после QA ({{issues}})',
+  'content.settings.paletteCorrectionPrompt': 'Требование сменить палитру при сходстве цветов',
   'content.settings.models': 'Модели',
   'content.settings.planModel': 'Модель плана',
   'content.settings.textModel': 'Модель текстов',
@@ -444,7 +459,7 @@ export const ru: Record<string, string> = {
     '1. Проверьте PlusVibeAPI кнопкой «Проверить PlusVibeAPI»: должен отображаться баланс.\n' +
     '2. Выберите канал в списке сверху. Сейчас настроен канал AI-индустрия (chat_id -77886043935285).\n' +
     '3. На вкладке «План и посты» выберите месяц и нажмите «Создать план на месяц». ИИ составит темы под расписание из настроек; по умолчанию это 3 публикации в день (10:00, 14:00, 20:00) до 90 постов в месяц.\n' +
-    '4. За 36 часов до публикации (настраивается) бот сам генерирует текст, иллюстрацию через nano-banana-3 с few-shot референсами или схему. Тип screenshot генерирует только текст — скриншот загрузите вручную в карточке поста до публикации; если не загрузить, будет опубликован только текст.\n' +
+    '4. За 36 часов до публикации (настраивается) бот сам генерирует текст, иллюстрацию через nano-banana-3 с few-shot референсами или схему. Обложка подбирается арт-директором под пост и аудиторию (люди 0–4, сцены, палитры, короткий текст 2–6 слов на обложке, формат 16:9), проверяется vision-моделью и историей цветов; при несоответствии до 2 перегенераций. Тип screenshot генерирует только текст — скриншот загрузите вручную в карточке поста до публикации; если не загрузить, будет опубликован только текст.\n' +
     '5. Одобрение не требуется: готовые посты публикуются автоматически по расписанию. Первый пост месяца — манифест, он закрепляется в канале.\n' +
     '6. Любой пост можно открыть, отредактировать, перегенерировать, опубликовать сейчас или удалить. Для уже опубликованного поста при сохранении/перегенерации старый пост удаляется из канала и публикуется новый.\n' +
     '7. В «Настройках» меняются расписание, дни недели, часовой пояс, лимиты постов в день/месяц, модели, бриф, промпты, стоп-фразы, подписи схемы и задержки повторов.\n' +
@@ -460,6 +475,8 @@ export const ru: Record<string, string> = {
   'content.notifications.code.manifest_pinned': 'Манифест «{topic}» закреплён в канале',
   'content.notifications.code.manifest_pin_failed':
     'Пост «{topic}» опубликован, но закрепить не удалось: {reason}',
+  'content.notifications.code.image_quality_warning':
+    'Обложка поста «{topic}» прошла не все проверки QA: {issues}',
   'errors.content.channel_not_found': 'Канал не найден.',
   'errors.content.post_not_found': 'Пост не найден.',
   'errors.content.post_busy': 'Пост сейчас генерируется или отправляется — подождите.',
@@ -474,6 +491,7 @@ export const ru: Record<string, string> = {
   'errors.content.no_slots': 'В расписании нет будущих слотов для этого месяца.',
   'errors.content.provider_error': 'PlusVibeAPI вернул ошибку. Повторите позже.',
   'errors.content.provider_unreachable': 'Нет связи с PlusVibeAPI. Проверьте сеть и ключ.',
+  'errors.content.search_failed': 'Веб-поиск PlusVibeAPI не дал результатов. Повторите позже.',
   'errors.content.provider_invalid_json': 'PlusVibeAPI вернул некорректный JSON.',
   'errors.content.provider_empty_response': 'Модель вернула пустой ответ.',
   'errors.content.image_failed': 'Не удалось сгенерировать или сохранить иллюстрацию.',

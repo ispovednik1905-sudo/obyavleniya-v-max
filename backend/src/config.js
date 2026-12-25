@@ -125,6 +125,7 @@ export function loadConfig(env = process.env) {
     plusvibePlanModel: optional(env, 'PLUSVIBE_PLAN_MODEL', 'deepseek-v4-flash-0731:free'),
     plusvibeTextModel: optional(env, 'PLUSVIBE_TEXT_MODEL', 'deepseek-v4.1-flash-1214'),
     plusvibeImageModel: optional(env, 'PLUSVIBE_IMAGE_MODEL', 'nano-banana-3'),
+    plusvibeVisionModel: optional(env, 'PLUSVIBE_VISION_MODEL', 'google/gemini-3.1-flash-lite'),
     vkAccessToken: optional(env, 'VK_ACCESS_TOKEN'),
     vkServiceKey: optional(env, 'VK_SERVICE_KEY'),
     vkApiVersion: optional(env, 'VK_API_VERSION', '5.199'),

@@ -271,6 +271,53 @@ test('PlusVibe generateImage uses async media generation with few-shot reference
   assert.equal(result.costRub, 2.5);
 });
 
+test('PlusVibe searchWeb calls /api/search and returns results and cost', async () => {
+  const calls = [];
+  const client = createPlusVibeClient({
+    config: { plusvibeApiKey: 'test-key', plusvibeBaseUrl: 'https://plusvibe.example/v1' },
+    fetchImpl: async (url, options) => {
+      calls.push({ url: String(url), body: JSON.parse(options.body || '{}') });
+      return jsonResponse({
+        results: [{ title: 'T', url: 'https://example.test', snippet: 'S' }],
+        cost_rub: 0.13,
+      });
+    },
+  });
+  const result = await client.searchWeb('тема поста', { num: 5 });
+  assert.equal(calls[0].url, 'https://plusvibe.example/api/search');
+  assert.equal(calls[0].body.query, 'тема поста');
+  assert.equal(calls[0].body.num, 5);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].snapshot, undefined);
+  assert.equal(result.results[0].snippet, 'S');
+  assert.equal(result.costRub, 0.13);
+});
+
+test('PlusVibe visionJson sends image data URI and parses JSON answer', async () => {
+  const calls = [];
+  const client = createPlusVibeClient({
+    config: { plusvibeApiKey: 'test-key', plusvibeBaseUrl: 'https://plusvibe.example/v1' },
+    fetchImpl: async (url, options) => {
+      calls.push({ url: String(url), body: JSON.parse(options.body || '{}') });
+      return jsonResponse({
+        choices: [{ message: { content: '{"matches":true,"issues":[],"people_count":1}' } }],
+        usage: { prompt_tokens: 30, completion_tokens: 10 },
+      });
+    },
+  });
+  const result = await client.visionJson({
+    model: 'google/gemini-3.1-flash-lite',
+    prompt: 'check image',
+    image: { buffer: Buffer.from('img'), mimeType: 'image/jpeg' },
+  });
+  assert.equal(calls[0].url, 'https://plusvibe.example/v1/chat/completions');
+  const content = calls[0].body.messages[0].content;
+  assert.equal(content[1].type, 'image_url');
+  assert.match(content[1].image_url.url, /^data:image\/jpeg;base64,/);
+  assert.deepEqual(result.obj, { matches: true, issues: [], people_count: 1 });
+  assert.equal(result.usage.prompt_tokens, 30);
+});
+
 test('PlusVibe surfaces non-retryable errors and missing key', async () => {
   const client = createPlusVibeClient({
     config: { plusvibeApiKey: 'test-key', plusvibeBaseUrl: 'https://plusvibe.example/v1' },
