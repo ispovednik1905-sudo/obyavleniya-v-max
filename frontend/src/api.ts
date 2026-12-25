@@ -424,7 +424,8 @@ export async function createRecurringPost(
   token: string | null,
   body: {
     title?: string;
-    text: string;
+    text?: string;
+    sourceUrl?: string;
     maxChatId: string;
     timezone?: string;
     slots?: { day: number; time: string }[];
@@ -460,6 +461,13 @@ export async function runRecurringPost(
   id: number
 ): Promise<{ ok: boolean; mid: string }> {
   return adminRequest(token, `/admin/content/recurring/${id}/run`, { method: 'POST' });
+}
+
+export async function refreshRecurringPost(
+  token: string | null,
+  id: number
+): Promise<{ post: RecurringPost }> {
+  return adminRequest(token, `/admin/content/recurring/${id}/refresh`, { method: 'POST' });
 }
 
 export async function uploadRecurringMedia(

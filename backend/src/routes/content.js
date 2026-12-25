@@ -19,6 +19,7 @@ import {
 import { isPathInside } from '../upload.js';
 import { isValidTimezone } from '../content/scheduling.js';
 import { normalizeSlots, publishRecurringNow } from '../recurring.js';
+import { refreshRecurringLink } from '../link-preview.js';
 import {
   loadChannel,
   loadPost,
@@ -174,6 +175,13 @@ function recurringResponse(row) {
     text: row.text || '',
     hasMedia: Boolean(row.media_path),
     mediaMime: row.media_mime || null,
+    mediaLocked: Boolean(row.media_locked),
+    sourceUrl: row.source_url || '',
+    linkTitle: row.link_title || '',
+    linkDescription: row.link_description || '',
+    linkImageUrl: row.link_image_url || '',
+    linkFetchedAt: row.link_fetched_at || null,
+    linkError: row.link_error || null,
     maxChatId: row.max_chat_id,
     timezone: row.timezone,
     slots: normalizeSlots(row.slots),
@@ -755,22 +763,28 @@ export function registerContentRoutes(app, ctx) {
         throw appErrors.validationField('timezone', 'Invalid timezone');
       }
       const result = await pool.query(
-        `INSERT INTO recurring_posts (title, text, max_chat_id, timezone, slots, enabled)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+        `INSERT INTO recurring_posts (title, text, source_url, max_chat_id, timezone, slots, enabled)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
          RETURNING *`,
         [
           body.title || '',
-          body.text,
+          body.text || '',
+          String(body.sourceUrl || '').trim(),
           body.maxChatId,
           body.timezone || 'Asia/Krasnoyarsk',
           JSON.stringify(normalizeSlots(body.slots)),
           body.enabled ?? true,
         ]
       );
-      await logAction(authInfo, 'recurring.created', 'recurring_post', result.rows[0].id, {
+      let saved = result.rows[0];
+      if (saved.source_url) {
+        saved = await refreshRecurringLink(ctx, saved);
+      }
+      await logAction(authInfo, 'recurring.created', 'recurring_post', saved.id, {
         maxChatId: body.maxChatId,
+        sourceUrl: saved.source_url || '',
       });
-      return reply.code(201).send({ post: recurringResponse(result.rows[0]) });
+      return reply.code(201).send({ post: recurringResponse(saved) });
     }
   );
 
@@ -784,6 +798,9 @@ export function registerContentRoutes(app, ctx) {
       if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
         throw appErrors.validationField('timezone', 'Invalid timezone');
       }
+      const currentResult = await pool.query('SELECT * FROM recurring_posts WHERE id = $1', [id]);
+      const current = currentResult.rows[0];
+      if (!current) throw fail('recurring.not_found', 404, 'Recurring post not found');
       const fields = [];
       const values = [];
       const add = (column, value) => {
@@ -793,6 +810,11 @@ export function registerContentRoutes(app, ctx) {
       if (body.title !== undefined) add('title', body.title);
       if (body.text !== undefined) add('text', body.text);
       if (body.maxChatId !== undefined) add('max_chat_id', body.maxChatId);
+      if (body.sourceUrl !== undefined) {
+        const nextSource = String(body.sourceUrl || '').trim();
+        add('source_url', nextSource);
+        if (nextSource !== (current.source_url || '')) add('media_locked', false);
+      }
       if (body.timezone !== undefined) add('timezone', body.timezone);
       if (body.slots !== undefined) add('slots', JSON.stringify(normalizeSlots(body.slots)));
       if (body.enabled !== undefined) add('enabled', body.enabled);
@@ -804,10 +826,15 @@ export function registerContentRoutes(app, ctx) {
         values
       );
       if (!result.rows.length) throw fail('recurring.not_found', 404, 'Recurring post not found');
+      let saved = result.rows[0];
+      const sourceChanged = body.sourceUrl !== undefined && (current.source_url || '') !== (saved.source_url || '');
+      if (saved.source_url && (sourceChanged || body.sourceUrl !== undefined || (!saved.link_fetched_at && !saved.link_error))) {
+        saved = await refreshRecurringLink(ctx, saved);
+      }
       await logAction(authInfo, 'recurring.updated', 'recurring_post', id, {
         fields: Object.keys(body),
       });
-      return { post: recurringResponse(result.rows[0]) };
+      return { post: recurringResponse(saved) };
     }
   );
 
@@ -850,7 +877,9 @@ export function registerContentRoutes(app, ctx) {
     const processed = await storage.processImage(file.file);
     const oldPath = existing.rows[0].media_path;
     const result = await pool.query(
-      'UPDATE recurring_posts SET media_path = $2, media_mime = $3, updated_at = NOW() WHERE id = $1 RETURNING *',
+      `UPDATE recurring_posts
+       SET media_path = $2, media_mime = $3, media_locked = TRUE, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
       [id, processed.filePath, processed.mimeType]
     );
     if (oldPath && oldPath !== processed.filePath) {
@@ -858,6 +887,19 @@ export function registerContentRoutes(app, ctx) {
     }
     await logAction(authInfo, 'recurring.media', 'recurring_post', id);
     return { post: recurringResponse(result.rows[0]) };
+  });
+
+  app.post('/api/admin/content/recurring/:id/refresh', async (request) => {
+    const authInfo = await admin(request);
+    const id = Number(request.params.id);
+    const result = await pool.query('SELECT * FROM recurring_posts WHERE id = $1', [id]);
+    const post = result.rows[0];
+    if (!post) throw fail('recurring.not_found', 404, 'Recurring post not found');
+    const refreshed = post.source_url ? await refreshRecurringLink(ctx, post) : post;
+    await logAction(authInfo, 'recurring.refresh', 'recurring_post', id, {
+      linkError: refreshed.link_error || null,
+    });
+    return { post: recurringResponse(refreshed) };
   });
 
   app.get('/api/admin/content/recurring/:id/media', async (request, reply) => {

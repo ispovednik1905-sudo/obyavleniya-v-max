@@ -4,6 +4,7 @@ import {
   deleteRecurringPost,
   fetchRecurringMedia,
   getRecurringPosts,
+  refreshRecurringPost,
   runRecurringPost,
   updateRecurringPost,
   uploadRecurringMedia,
@@ -67,11 +68,13 @@ export default function RecurringAdminSection({ token }: { token: string | null 
   const [form, setForm] = useState({
     title: '',
     text: '',
+    sourceUrl: '',
     maxChatId: '',
     timezone: 'Asia/Krasnoyarsk',
     slotsText: '',
     enabled: true,
   });
+  const [linkInfo, setLinkInfo] = useState<RecurringPost | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -91,36 +94,42 @@ export default function RecurringAdminSection({ token }: { token: string | null 
 
   function resetForm() {
     setEditingId(null);
-    setForm({ title: '', text: '', maxChatId: '', timezone: 'Asia/Krasnoyarsk', slotsText: '', enabled: true });
+    setLinkInfo(null);
+    setForm({ title: '', text: '', sourceUrl: '', maxChatId: '', timezone: 'Asia/Krasnoyarsk', slotsText: '', enabled: true });
     setMediaUrl((previous) => {
       if (previous) URL.revokeObjectURL(previous);
       return null;
     });
   }
 
+  async function loadMedia(post: RecurringPost) {
+    setMediaUrl((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return null;
+    });
+    if (!post.hasMedia) return;
+    try {
+      const blob = await fetchRecurringMedia(token, post.id);
+      const url = URL.createObjectURL(blob);
+      setMediaUrl(url);
+    } catch {
+      setMediaUrl(null);
+    }
+  }
+
   async function startEdit(post: RecurringPost) {
     setEditingId(post.id);
+    setLinkInfo(post);
     setForm({
       title: post.title || '',
       text: post.text || '',
+      sourceUrl: post.sourceUrl || '',
       maxChatId: post.maxChatId || '',
       timezone: post.timezone || 'Asia/Krasnoyarsk',
       slotsText: slotsToText(post),
       enabled: post.enabled,
     });
-    setMediaUrl((previous) => {
-      if (previous) URL.revokeObjectURL(previous);
-      return null;
-    });
-    if (post.hasMedia) {
-      try {
-        const blob = await fetchRecurringMedia(token, post.id);
-        const url = URL.createObjectURL(blob);
-        setMediaUrl(url);
-      } catch {
-        setMediaUrl(null);
-      }
-    }
+    await loadMedia(post);
   }
 
   async function save(event: FormEvent) {
@@ -130,6 +139,7 @@ export default function RecurringAdminSection({ token }: { token: string | null 
       const payload = {
         title: form.title.trim(),
         text: form.text.trim(),
+        sourceUrl: form.sourceUrl.trim(),
         maxChatId: form.maxChatId.trim(),
         timezone: form.timezone.trim(),
         slots: parseSlotsText(form.slotsText),
@@ -157,13 +167,31 @@ export default function RecurringAdminSection({ token }: { token: string | null 
     setBusy('media');
     try {
       const result = await uploadRecurringMedia(token, editingId, file);
-      const blob = await fetchRecurringMedia(token, editingId);
-      const url = URL.createObjectURL(blob);
-      setMediaUrl((previous) => {
-        if (previous) URL.revokeObjectURL(previous);
-        return url;
-      });
+      await loadMedia(result.post);
+      setLinkInfo(result.post);
       toastSuccess(t('content.post.uploaded'));
+      setPosts((current) =>
+        current.map((post) => (post.id === result.post.id ? result.post : post))
+      );
+    } catch (cause) {
+      toastError(localizeError(cause, 'errors.default'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function refreshLink() {
+    if (!editingId) return;
+    setBusy('refresh-link');
+    try {
+      const result = await refreshRecurringPost(token, editingId);
+      setLinkInfo(result.post);
+      await loadMedia(result.post);
+      toastSuccess(
+        result.post.linkError
+          ? t('content.recurring.refreshFailed', { error: result.post.linkError })
+          : t('content.recurring.refreshed')
+      );
       setPosts((current) =>
         current.map((post) => (post.id === result.post.id ? result.post : post))
       );
@@ -282,8 +310,21 @@ export default function RecurringAdminSection({ token }: { token: string | null 
       <h3>{editingId ? t('content.recurring.editTitle') : t('content.recurring.createTitle')}</h3>
       <form className="content-grid" onSubmit={(event) => void save(event)}>
         <label>
+          {t('content.recurring.field.sourceUrl')}
+          <input
+            type="url"
+            placeholder="https://example.com/page"
+            value={form.sourceUrl}
+            onChange={(event) => setForm({ ...form, sourceUrl: event.target.value })}
+          />
+        </label>
+        <label>
           {t('content.recurring.field.title')}
-          <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
+          <input
+            placeholder={linkInfo?.linkTitle || ''}
+            value={form.title}
+            onChange={(event) => setForm({ ...form, title: event.target.value })}
+          />
         </label>
         <label>
           {t('content.recurring.field.maxChatId')}
@@ -320,16 +361,37 @@ export default function RecurringAdminSection({ token }: { token: string | null 
         <label>
           {t('content.recurring.field.text')}
           <textarea
-            required
             rows={6}
+            placeholder={linkInfo?.linkDescription || ''}
             value={form.text}
             onChange={(event) => setForm({ ...form, text: event.target.value })}
           />
         </label>
+        {linkInfo?.linkFetchedAt || linkInfo?.linkError ? (
+          <p className={linkInfo?.linkError ? 'error' : 'muted'}>
+            {linkInfo?.linkError
+              ? t('content.recurring.linkError', { error: linkInfo.linkError })
+              : t('content.recurring.linkFetched', {
+                  title: linkInfo?.linkTitle || '',
+                })}
+          </p>
+        ) : null}
         <div className="content-actions">
           <button type="submit" disabled={busy === 'save'}>
             {t('common.save')}
           </button>
+          {editingId && form.sourceUrl.trim() ? (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy === 'refresh-link'}
+              onClick={() => void refreshLink()}
+            >
+              {busy === 'refresh-link'
+                ? t('content.recurring.refreshing')
+                : t('content.recurring.refreshLink')}
+            </button>
+          ) : null}
           {editingId ? (
             <>
               <input
