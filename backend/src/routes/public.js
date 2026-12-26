@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { appErrors } from '../errors.js';
 import { LISTING_SELECT, mapListingDetail, mapListingRow } from '../listing-view.js';
 import { listListingsQuerySchema, listingDetailSchema, listingListSchema } from '../schemas.js';
+import { getPublicationWindow } from '../settings.js';
 
 const VISIBLE_CONDITION = "l.status = 'published' AND l.moderation_status IN ('approved', 'pending')";
 
@@ -80,10 +81,13 @@ export function registerPublicRoutes(app, ctx) {
     const version = versionResult.rows[0]?.version
       ? new Date(versionResult.rows[0].version).toISOString()
       : '1';
+    const publicationWindow = await getPublicationWindow(pool);
     return {
       privacyVersion: config.privacyVersion,
       categoriesVersion: version,
       maxBotUsername: config.botUsername,
+      publicationWindow,
+      serverTime: new Date().toISOString(),
     };
   });
 

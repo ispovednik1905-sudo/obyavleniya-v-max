@@ -70,6 +70,19 @@ export async function enqueueListingPublish(queue, listingId) {
   return queue.add(JOB_NAMES.publishListing, { listingId: Number(listingId) }, { jobId });
 }
 
+export async function enqueueListingPublishAt(queue, listingId, scheduledAt) {
+  const timestamp = scheduledAt instanceof Date ? scheduledAt.getTime() : new Date(scheduledAt).getTime();
+  if (!Number.isFinite(timestamp)) throw new Error('Invalid scheduled publish time');
+  const delay = Math.max(0, timestamp - Date.now());
+  const jobId = `publish-${listingId}-at-${timestamp}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(
+    JOB_NAMES.publishListing,
+    { listingId: Number(listingId) },
+    { jobId, delay }
+  );
+}
+
 export async function enqueueMaxToVk(queue, { listingId, ruleId }) {
   const jobId = `max-${listingId}-rule-${ruleId}`;
   await replaceIfFinished(queue, jobId);

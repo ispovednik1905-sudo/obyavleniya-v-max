@@ -6,15 +6,22 @@ import { MAX_WEBHOOK_UPDATE_TYPES, listMaxSubscriptions, subscribeMaxWebhook } f
 import {
   clearPublishChatIdOverride,
   getEffectivePublishChatId,
+  getPublicationWindow,
   getPublishChatIdOverride,
+  setPublicationWindow,
   setPublishChatIdOverride,
 } from '../settings.js';
+import {
+  getScheduledPublicationTime,
+  isValidTimeZone,
+} from '../publication-window.js';
 import {
   adminUserBodySchema,
   categoryBodySchema,
   categoryPatchSchema,
   moderationRuleBodySchema,
   moderationRulePatchSchema,
+  publicationWindowBodySchema,
   publishChatBodySchema,
   syncRuleBodySchema,
   syncRulePatchSchema,
@@ -567,6 +574,42 @@ export function registerAdminRoutes(app, ctx) {
     await logAction(authInfo, request, 'max.publish_chat_reset', 'max_chat', null);
     return { publishChatId: config.publishChatId || '' };
   });
+
+  app.get('/api/admin/publication-window', async (request) => {
+    await admin(request);
+    const window = await getPublicationWindow(pool);
+    const now = new Date();
+    return {
+      window,
+      nextPublicationAt: getScheduledPublicationTime(now, window).toISOString(),
+      serverTime: now.toISOString(),
+    };
+  });
+
+  app.put(
+    '/api/admin/publication-window',
+    { schema: { body: publicationWindowBodySchema } },
+    async (request) => {
+      const authInfo = await admin(request);
+      const body = request.body;
+      if (!isValidTimeZone(body.timezone)) {
+        throw appErrors.validationField('timezone', 'Invalid timezone');
+      }
+      const window = await setPublicationWindow(pool, {
+        enabled: Boolean(body.enabled),
+        start: body.start,
+        end: body.end,
+        timezone: body.timezone,
+      });
+      await logAction(authInfo, request, 'publication_window.updated', 'app_settings', 'publication_window', window);
+      const now = new Date();
+      return {
+        window,
+        nextPublicationAt: getScheduledPublicationTime(now, window).toISOString(),
+        serverTime: now.toISOString(),
+      };
+    }
+  );
 
   app.get('/api/admin/max-webhook', async (request) => {
     await admin(request);
