@@ -561,7 +561,9 @@ async function handleMaxMessageSync(job, ctx) {
   );
 
   const message = await getMaxMessage(mid, config.botToken, config.messagesUrl);
-  const content = message ? extractMirroredMessage(message) : null;
+  const content = message
+    ? extractMirroredMessage(message, { botUsername: config.botUsername })
+    : null;
   if (!content) {
     let removed = 0;
     for (const row of existing.rows) {
@@ -732,7 +734,7 @@ async function handleReconcileMirror(ctx) {
           maxState.set(row.source_message_id, { exists: false, content: null });
           return;
         }
-        const content = extractMirroredMessage(message);
+        const content = extractMirroredMessage(message, { botUsername: config.botUsername });
         maxState.set(row.source_message_id, { exists: true, content });
       } catch {
         // Unknown state: leave the pair untouched until the next reconciliation.
@@ -848,7 +850,9 @@ async function handlePollMaxChannel(ctx) {
   if (!response.ok) throw new Error(`MAX messages poll failed: ${response.status}`);
   const data = await response.json().catch(() => ({}));
   const messages = Array.isArray(data?.messages) ? data.messages : [];
-  const posts = messages.map(extractMirroredMessage).filter(Boolean);
+  const posts = messages
+    .map((message) => extractMirroredMessage(message, { botUsername: config.botUsername }))
+    .filter(Boolean);
   if (!posts.length) return { checked: messages.length, enqueued: 0 };
 
   const mids = posts.map((post) => post.mid);

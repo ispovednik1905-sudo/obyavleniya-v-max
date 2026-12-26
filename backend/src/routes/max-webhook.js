@@ -8,14 +8,14 @@ import { getEffectivePublishChatId, normalizeMaxChatType, recordMaxChat } from '
 const MAX_CHAT_ID_PATTERN = /^-?\d{1,30}$/;
 const DIALOG_ONLY_UPDATES = new Set(['bot_started', 'bot_stopped', 'dialog_removed']);
 
-export function extractMaxChannelPost(update) {
+export function extractMaxChannelPost(update, options = {}) {
   if (!update || update.update_type !== 'message_created') return null;
   const message = update.message && typeof update.message === 'object' ? update.message : {};
   const rawChatId = message.recipient?.chat_id ?? update.chat_id;
   if (rawChatId === undefined || rawChatId === null) return null;
   const chatId = String(rawChatId).trim();
   if (!MAX_CHAT_ID_PATTERN.test(chatId)) return null;
-  const content = extractMirroredMessage(message);
+  const content = extractMirroredMessage(message, options);
   if (!content) return null;
   return { chatId, ...content };
 }
@@ -124,7 +124,7 @@ export function registerMaxWebhookRoutes(app, ctx) {
       }
     }
 
-    const channelPost = extractMaxChannelPost(update);
+    const channelPost = extractMaxChannelPost(update, { botUsername: config.botUsername });
     if (channelPost && ctx.queue) {
       const publishChatId = await getEffectivePublishChatId(pool, config);
       if (publishChatId && channelPost.chatId === String(publishChatId)) {
