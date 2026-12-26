@@ -43,6 +43,7 @@ export type ListingDetail = Listing & {
   status: string;
   moderation_status: string;
   moderation_reason: string | null;
+  scheduled_publish_at?: string | null;
 };
 
 export type ListingStatus = {
@@ -51,12 +52,22 @@ export type ListingStatus = {
   moderation_status: string;
   moderation_reason: string | null;
   published: boolean;
+  scheduled_publish_at: string | null;
+};
+
+export type PublicationWindow = {
+  enabled: boolean;
+  start: string;
+  end: string;
+  timezone: string;
 };
 
 export type PublicConfig = {
   privacyVersion: string;
   categoriesVersion: string;
   maxBotUsername: string;
+  publicationWindow?: PublicationWindow;
+  serverTime?: string;
 };
 
 export type PaginatedListings = {

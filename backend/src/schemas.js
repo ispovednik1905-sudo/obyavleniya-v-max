@@ -255,6 +255,18 @@ export const publishChatBodySchema = {
   },
 };
 
+export const publicationWindowBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['enabled', 'start', 'end', 'timezone'],
+  properties: {
+    enabled: { type: 'boolean' },
+    start: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+    end: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+    timezone: { type: 'string', minLength: 1, maxLength: 64 },
+  },
+};
+
 const contentChannelProperties = {
   title: { type: 'string', minLength: 1, maxLength: 200 },
   maxChatId: { type: 'string', pattern: '^-?\\d{1,30}$' },

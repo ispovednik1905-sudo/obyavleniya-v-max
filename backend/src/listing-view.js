@@ -1,6 +1,7 @@
 export const LISTING_SELECT = `
   SELECT l.id, l.title, l.description, l.price, l.phone, l.is_sold, l.age_rating,
          l.created_at, l.status, l.moderation_status, l.moderation_reason,
+         l.scheduled_publish_at,
          l.category_code, c.label AS category_label,
          l.subcategory_code, sc.label AS subcategory_label,
          l.user_id,
@@ -59,5 +60,6 @@ export function mapListingDetail(row) {
     status: row.status,
     moderation_status: row.moderation_status,
     moderation_reason: row.moderation_reason || null,
+    scheduled_publish_at: row.scheduled_publish_at ? toIso(row.scheduled_publish_at) : null,
   };
 }

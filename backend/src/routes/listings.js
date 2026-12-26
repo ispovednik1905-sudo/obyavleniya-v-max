@@ -6,6 +6,8 @@ import { normalizePhone } from '../phone.js';
 import { LISTING_SELECT, mapListingRow } from '../listing-view.js';
 import { enqueueDeleteListing, enqueueListingPublish, enqueueMarkSold } from '../queue.js';
 import { createListingBodySchema } from '../schemas.js';
+import { getPublicationWindow } from '../settings.js';
+import { expectedPublicationAt } from '../publication-window.js';
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -377,17 +379,21 @@ export function registerListingRoutes(app, ctx) {
     async (request) => {
     const { maxUser } = await auth.requireUser(request);
     const result = await pool.query(
-      'SELECT id, status, moderation_status, moderation_reason, max_message_id FROM listings WHERE id = $1 AND user_id = $2',
+      `SELECT id, status, moderation_status, moderation_reason, max_message_id, scheduled_publish_at
+       FROM listings WHERE id = $1 AND user_id = $2`,
       [request.params.id, maxUser.id]
     );
     if (!result.rows.length) throw appErrors.listingNotFound();
     const row = result.rows[0];
+    const window = await getPublicationWindow(pool);
+    const scheduled = expectedPublicationAt(row, new Date(), window);
     return {
       id: Number(row.id),
       status: row.status,
       moderation_status: row.moderation_status,
       moderation_reason: row.moderation_reason || null,
       published: Boolean(row.max_message_id),
+      scheduled_publish_at: scheduled ? scheduled.toISOString() : null,
     };
     }
   );

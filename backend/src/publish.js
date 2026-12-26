@@ -4,8 +4,12 @@ import {
   publishMaxMessage,
 } from './max.js';
 import { uploadListingImages } from './listing-media.js';
-import { enqueueMaxToVk } from './queue.js';
-import { getEffectivePublishChatId } from './settings.js';
+import { enqueueMaxToVk, enqueueListingPublishAt } from './queue.js';
+import {
+  getEffectivePublishChatId,
+  getPublicationWindow,
+} from './settings.js';
+import { getScheduledPublicationTime } from './publication-window.js';
 
 export async function loadListingForPublish(pool, listingId) {
   const result = await pool.query(
@@ -38,6 +42,16 @@ export async function publishListingJob({ listingId, ctx, job }) {
     return { skipped: 'moderation_blocked' };
   }
 
+  const now = new Date();
+  const window = await getPublicationWindow(pool);
+  const scheduledAt = getScheduledPublicationTime(now, window);
+  if (scheduledAt.getTime() > now.getTime() + 1000) {
+    const iso = scheduledAt.toISOString();
+    await pool.query('UPDATE listings SET scheduled_publish_at = $2 WHERE id = $1', [listing.id, iso]);
+    if (queue) await enqueueListingPublishAt(queue, listing.id, scheduledAt);
+    return { deferred: true, scheduled_at: iso };
+  }
+
   try {
     const imageTokens = await uploadListingImages(pool, config, listing.id);
 
@@ -59,7 +73,8 @@ export async function publishListingJob({ listingId, ctx, job }) {
 
     await pool.query(
       `UPDATE listings
-       SET status = 'published', max_message_id = $2, published_at = NOW(), publish_error = NULL
+       SET status = 'published', max_message_id = $2, published_at = NOW(), publish_error = NULL,
+           scheduled_publish_at = NULL
        WHERE id = $1`,
       [listing.id, published.mid]
     );

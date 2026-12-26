@@ -7,6 +7,7 @@ import type {
   ListingDetail,
   MaxChat,
   ModerationRule,
+  PublicationWindow,
   SyncLog,
   SyncRule,
   VkGroup,
@@ -14,11 +15,30 @@ import type {
 import { useToast } from '../components/Toast';
 import ContentAdminPage from './ContentAdminPage';
 
-type Tab = 'sync' | 'vk' | 'content' | 'categories' | 'moderation' | 'rules';
+type Tab = 'sync' | 'schedule' | 'vk' | 'content' | 'categories' | 'moderation' | 'rules';
 type Mode = 'none' | 'initData' | 'token';
 
 function formatAmount(amount: number): string {
   return new Intl.NumberFormat('ru-RU').format(amount);
+}
+
+function formatScheduleTime(iso: string, timeZone: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('ru-RU', {
+      timeZone: timeZone || undefined,
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .format(date)
+      .replace(',', ' в');
+  } catch {
+    return date.toLocaleString('ru-RU');
+  }
 }
 
 function categoryPatchPayload(
@@ -127,6 +147,8 @@ export default function AdminPage() {
   const [publishChatIdSource, setPublishChatIdSource] = useState<'override' | 'env' | 'none'>('none');
   const [maxWebhookConfigured, setMaxWebhookConfigured] = useState(false);
   const [maxWebhookUrl, setMaxWebhookUrl] = useState('');
+  const [publicationWindow, setPublicationWindow] = useState<PublicationWindow | null>(null);
+  const [nextPublicationAt, setNextPublicationAt] = useState('');
   const [vkForm, setVkForm] = useState({
     vkGroupId: '',
     name: '',
@@ -233,6 +255,16 @@ export default function AdminPage() {
           setMaxWebhookConfigured(Boolean(maxChatsResponse.webhookConfigured));
           setMaxWebhookUrl(maxChatsResponse.webhookUrl || '');
         }
+      } else if (tab === 'schedule') {
+        const response = await api<{
+          window: PublicationWindow;
+          nextPublicationAt: string;
+          serverTime: string;
+        }>('/admin/publication-window');
+        if (!cancelled) {
+          setPublicationWindow(response.window);
+          setNextPublicationAt(response.nextPublicationAt || '');
+        }
       } else if (tab === 'categories') {
         const response = await api<{ categories: AdminCategory[] }>('/admin/categories');
         if (!cancelled) setCategories(response.categories);
@@ -334,6 +366,30 @@ export default function AdminPage() {
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [authed, tab]);
+
+  async function savePublicationWindow(event: FormEvent) {
+    event.preventDefault();
+    if (!publicationWindow) return;
+    setBusyId('publication-window');
+    setError(null);
+    try {
+      const response = await api<{
+        window: PublicationWindow;
+        nextPublicationAt: string;
+        serverTime: string;
+      }>('/admin/publication-window', {
+        method: 'PUT',
+        body: JSON.stringify(publicationWindow),
+      });
+      setPublicationWindow(response.window);
+      setNextPublicationAt(response.nextPublicationAt || '');
+      toast(t('schedule.saved'));
+    } catch (cause) {
+      setError(localizeError(cause));
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function choosePublishChat(chat: MaxChat) {
     setBusyId(`max-chat-${chat.chatId}`);
@@ -619,7 +675,7 @@ export default function AdminPage() {
     authedRole === 'moderator'
       ? ['moderation']
       : authedRole === 'admin'
-        ? ['sync', 'vk', 'content', 'categories', 'moderation', 'rules']
+        ? ['sync', 'schedule', 'vk', 'content', 'categories', 'moderation', 'rules']
         : [];
 
   return (
@@ -698,6 +754,79 @@ export default function AdminPage() {
           {error ? <p className="error">{error}</p> : null}
 
           {tab === 'content' ? <ContentAdminPage token={mode === 'token' ? token : null} /> : null}
+
+          {tab === 'schedule' ? (
+            <div className="admin-section">
+              <h2>{t('schedule.title')}</h2>
+              <p className="muted">{t('schedule.description')}</p>
+              {publicationWindow ? (
+                <form className="sync-form" onSubmit={savePublicationWindow}>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={publicationWindow.enabled}
+                      onChange={(event) =>
+                        setPublicationWindow({
+                          ...publicationWindow,
+                          enabled: event.target.checked,
+                        })
+                      }
+                    />
+                    {t('schedule.enabled')}
+                  </label>
+                  <label>
+                    {t('schedule.start')}
+                    <input
+                      type="time"
+                      required
+                      value={publicationWindow.start}
+                      onChange={(event) =>
+                        setPublicationWindow({ ...publicationWindow, start: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t('schedule.end')}
+                    <input
+                      type="time"
+                      required
+                      value={publicationWindow.end}
+                      onChange={(event) =>
+                        setPublicationWindow({ ...publicationWindow, end: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t('schedule.timezone')}
+                    <input
+                      required
+                      value={publicationWindow.timezone}
+                      onChange={(event) =>
+                        setPublicationWindow({
+                          ...publicationWindow,
+                          timezone: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  <p className="muted">{t('schedule.hint')}</p>
+                  {nextPublicationAt ? (
+                    <p className="muted">
+                      {t('schedule.nextPublication', {
+                        time: formatScheduleTime(nextPublicationAt, publicationWindow.timezone),
+                        timezone: publicationWindow.timezone,
+                      })}
+                    </p>
+                  ) : null}
+                  <button type="submit" disabled={busyId === 'publication-window'}>
+                    {busyId === 'publication-window' ? t('schedule.saving') : t('schedule.save')}
+                  </button>
+                </form>
+              ) : tabLoading ? (
+                <p className="muted">{t('common.loading')}</p>
+              ) : null}
+            </div>
+          ) : null}
 
           {tab === 'sync' ? (
             <div>

@@ -10,7 +10,7 @@ import {
   uploadFile,
 } from '../api';
 import { localizeError, t } from '../i18n/ru';
-import type { Category } from '../types';
+import type { Category, PublicationWindow } from '../types';
 import { useToast } from '../components/Toast';
 
 type Phase = 'idle' | 'uploading' | 'publishing';
@@ -23,10 +23,36 @@ function delay(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function timezoneLabel(timeZone?: string): string {
+  if (!timeZone) return '';
+  if (timeZone === 'Asia/Krasnoyarsk') return t('publication.timezone.krasnoyarsk');
+  return timeZone;
+}
+
+function formatScheduled(iso: string, timeZone?: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('ru-RU', {
+      timeZone: timeZone || undefined,
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .format(date)
+      .replace(',', ' в');
+  } catch {
+    return date.toLocaleString('ru-RU');
+  }
+}
+
 export default function CreatePage({ onOpenPrivacy }: { onOpenPrivacy: () => void }) {
   const toast = useToast();
   const [categories, setCategories] = useState<Category[]>([]);
   const [privacyVersion, setPrivacyVersion] = useState('');
+  const [publicationWindow, setPublicationWindow] = useState<PublicationWindow | null>(null);
   const [categoryCode, setCategoryCode] = useState('');
   const [subcategoryCode, setSubcategoryCode] = useState('');
   const [title, setTitle] = useState('');
@@ -48,7 +74,10 @@ export default function CreatePage({ onOpenPrivacy }: { onOpenPrivacy: () => voi
       .then(setCategories)
       .catch((cause) => setError(localizeError(cause)));
     getPublicConfig()
-      .then((config) => setPrivacyVersion(config.privacyVersion))
+      .then((config) => {
+        setPrivacyVersion(config.privacyVersion);
+        setPublicationWindow(config.publicationWindow || null);
+      })
       .catch(() => setPrivacyVersion(''));
   }, []);
 
@@ -101,7 +130,13 @@ export default function CreatePage({ onOpenPrivacy }: { onOpenPrivacy: () => voi
   async function waitForPublication(id: number) {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const status = await getListingStatus(id);
-      if (status.status === 'published' || status.status === 'failed' || status.status === 'blocked') {
+      if (
+        status.status === 'published' ||
+        status.status === 'failed' ||
+        status.status === 'blocked' ||
+        status.scheduled_publish_at ||
+        (status.status === 'pending' && status.moderation_status === 'pending')
+      ) {
         return status;
       }
       await delay(1500);
@@ -161,6 +196,27 @@ export default function CreatePage({ onOpenPrivacy }: { onOpenPrivacy: () => voi
         resetForm();
         return;
       }
+      if (status?.scheduled_publish_at) {
+        toast(
+          t('create.scheduled', {
+            time: formatScheduled(status.scheduled_publish_at, publicationWindow?.timezone),
+            timezone: timezoneLabel(publicationWindow?.timezone),
+          })
+        );
+        resetForm();
+        return;
+      }
+      if (status && status.status === 'pending' && status.moderation_status === 'pending') {
+        toast(
+          t('create.moderationPending', {
+            start: publicationWindow?.start || '08:00',
+            end: publicationWindow?.end || '20:00',
+            timezone: timezoneLabel(publicationWindow?.timezone),
+          })
+        );
+        resetForm();
+        return;
+      }
       if (!status) {
         setError(t('create.publishingDelayed'));
         return;
@@ -182,6 +238,15 @@ export default function CreatePage({ onOpenPrivacy }: { onOpenPrivacy: () => voi
   return (
     <section>
       <h1>{t('create.title')}</h1>
+      {publicationWindow?.enabled ? (
+        <p className="sync-notice">
+          {t('publication.windowNotice', {
+            start: publicationWindow.start,
+            end: publicationWindow.end,
+            timezone: timezoneLabel(publicationWindow.timezone),
+          })}
+        </p>
+      ) : null}
       <form className="create-form" onSubmit={submit}>
         <select
           required

@@ -165,6 +165,7 @@ export async function getListingStatus(id: number): Promise<ListingStatus> {
       moderation_status: 'approved',
       moderation_reason: null,
       published: true,
+      scheduled_publish_at: null,
     };
   }
   return request<ListingStatus>(`/listings/${id}/status`, { headers: initDataHeaders() });

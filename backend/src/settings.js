@@ -1,6 +1,50 @@
+import {
+  DEFAULT_PUBLICATION_WINDOW,
+  isValidTimeZone,
+  isValidWindowTime,
+  normalizePublicationWindow,
+} from './publication-window.js';
+
 const PUBLISH_CHAT_KEY = 'publish_chat_id';
+const PUBLICATION_WINDOW_KEY = 'publication_window';
 const MAX_CHAT_ID_PATTERN = /^-?\d{1,30}$/;
 const MAX_CHAT_TYPES = new Set(['chat', 'channel', 'dialog']);
+
+export async function getPublicationWindow(pool) {
+  try {
+    const result = await pool.query('SELECT value FROM app_settings WHERE key = $1', [
+      PUBLICATION_WINDOW_KEY,
+    ]);
+    const raw = result.rows[0]?.value;
+    if (!raw) return { ...DEFAULT_PUBLICATION_WINDOW };
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return normalizePublicationWindow(parsed);
+  } catch (error) {
+    if (error?.code !== '42P01') throw error;
+    return { ...DEFAULT_PUBLICATION_WINDOW };
+  }
+}
+
+export async function setPublicationWindow(pool, input) {
+  const source = input && typeof input === 'object' ? input : {};
+  if (source.start !== undefined && !isValidWindowTime(source.start)) {
+    throw Object.assign(new Error('Invalid publication window start time'), { code: 'window.time_invalid' });
+  }
+  if (source.end !== undefined && !isValidWindowTime(source.end)) {
+    throw Object.assign(new Error('Invalid publication window end time'), { code: 'window.time_invalid' });
+  }
+  if (source.timezone !== undefined && !isValidTimeZone(source.timezone)) {
+    throw Object.assign(new Error('Invalid publication window timezone'), { code: 'window.timezone_invalid' });
+  }
+  const window = normalizePublicationWindow(source);
+  await pool.query(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+    [PUBLICATION_WINDOW_KEY, JSON.stringify(window)]
+  );
+  return window;
+}
 
 export async function getPublishChatIdOverride(pool) {
   const result = await pool.query('SELECT value FROM app_settings WHERE key = $1', [PUBLISH_CHAT_KEY]);
