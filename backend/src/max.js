@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { fetchWithRetry, isRetryableFetchError } from './fetch-retry.js';
 import { waitForMaxRateLimit } from './rate-limiter.js';
 import { backendMessages } from './i18n/ru.js';
 import { normalizeMaxChatType } from './settings.js';
@@ -232,11 +233,19 @@ export async function publishMaxMessage(
   await limiter(chatId);
   let lastError;
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-      body,
-    });
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        method: 'POST',
+        headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+        body,
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt >= retryDelays.length || !isRetryableFetchError(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      continue;
+    }
     const responseText = await response.text();
     let result;
     try {
@@ -272,10 +281,16 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
   if (!token) throw new Error('MAX_BOT_TOKEN is required');
   if (!filename) throw new Error('Filename is required');
   await limiter('uploads');
-  const prepared = await fetchImpl(uploadUrl, {
-    method: 'POST',
-    headers: authHeader(token),
-  });
+  const prepared = await fetchWithRetry(
+    uploadUrl,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+    },
+    3,
+    1000,
+    { fetchImpl }
+  );
   if (!prepared.ok) {
     const error = new Error(`MAX upload preparation failed: ${prepared.status}`);
     error.status = prepared.status;
@@ -286,7 +301,9 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
 
   const form = new FormData();
   form.append('data', new Blob([buffer], { type: mimeType }), filename);
-  const uploaded = await fetchImpl(data.url, { method: 'POST', body: form });
+  const uploaded = await fetchWithRetry(data.url, { method: 'POST', body: form }, 3, 1000, {
+    fetchImpl,
+  });
   if (!uploaded.ok) {
     const error = new Error(`MAX image upload failed: ${uploaded.status}`);
     error.status = uploaded.status;
@@ -327,11 +344,17 @@ export async function editMaxMessage(
   url.searchParams.set('message_id', String(messageId));
   if (chatId) url.searchParams.set('chat_id', String(chatId));
   await limiter(chatId || messageId);
-  const response = await fetchImpl(url, {
-    method: 'PUT',
-    headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, attachments, format }),
-  });
+  const response = await fetchWithRetry(
+    url,
+    {
+      method: 'PUT',
+      headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, attachments, format }),
+    },
+    3,
+    1000,
+    { fetchImpl }
+  );
   if (!response.ok) {
     const error = new Error(`MAX message edit failed: ${response.status} ${await response.text()}`);
     error.status = response.status;
@@ -344,10 +367,16 @@ export async function deleteMaxMessage(messageId, token, messagesUrl, options = 
   const { fetchImpl = fetch } = options;
   const url = new URL(messagesUrl);
   url.searchParams.set('message_id', String(messageId));
-  const response = await fetchImpl(url, {
-    method: 'DELETE',
-    headers: authHeader(token),
-  });
+  const response = await fetchWithRetry(
+    url,
+    {
+      method: 'DELETE',
+      headers: authHeader(token),
+    },
+    3,
+    1000,
+    { fetchImpl }
+  );
   if (!response.ok && response.status !== 404) {
     const error = new Error(`MAX message delete failed: ${response.status} ${await response.text()}`);
     error.status = response.status;
@@ -370,13 +399,16 @@ export async function pinMaxMessage({ chatId, messageId, notify = false }, token
     throw new Error('MAX_BOT_TOKEN, chat ID and message ID are required');
   }
   await limiter(chatId);
-  const response = await fetchImpl(
+  const response = await fetchWithRetry(
     `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}/pin`,
     {
       method: 'PUT',
       headers: { ...authHeader(token), 'Content-Type': 'application/json' },
       body: JSON.stringify({ message_id: String(messageId), notify: Boolean(notify) }),
-    }
+    },
+    3,
+    1000,
+    { fetchImpl }
   );
   if (!response.ok) {
     const error = new Error(`MAX pin failed: ${response.status} ${await response.text()}`);
@@ -390,9 +422,12 @@ export async function unpinMaxMessage(chatId, token, messagesUrl, options = {}) 
   const { fetchImpl = fetch, limiter = waitForMaxRateLimit } = options;
   if (!token || !chatId) throw new Error('MAX_BOT_TOKEN and chat ID are required');
   await limiter(chatId);
-  const response = await fetchImpl(
+  const response = await fetchWithRetry(
     `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}/pin`,
-    { method: 'DELETE', headers: authHeader(token) }
+    { method: 'DELETE', headers: authHeader(token) },
+    3,
+    1000,
+    { fetchImpl }
   );
   if (!response.ok && response.status !== 404) {
     const error = new Error(`MAX unpin failed: ${response.status} ${await response.text()}`);
@@ -404,15 +439,15 @@ export async function unpinMaxMessage(chatId, token, messagesUrl, options = {}) 
 
 export async function getMaxChat(chatId, token, messagesUrl, options = {}) {
   const { fetchImpl = fetch, timeoutMs = 5000 } = options;
-  const response = await fetchImpl(
+  const response = await fetchWithRetry(
     `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}`,
     {
       headers: authHeader(token),
-      signal:
-        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-          ? AbortSignal.timeout(timeoutMs)
-          : undefined,
-    }
+      timeoutMs,
+    },
+    3,
+    1000,
+    { fetchImpl }
   );
   if (!response.ok) return null;
   const body = await response.json().catch(() => null);
@@ -428,15 +463,15 @@ export async function getMaxChat(chatId, token, messagesUrl, options = {}) {
 export async function getMaxMessage(messageId, token, messagesUrl, options = {}) {
   const { fetchImpl = fetch, timeoutMs = 10_000 } = options;
   if (!token || !messageId) throw new Error('MAX_BOT_TOKEN and message ID are required');
-  const response = await fetchImpl(
+  const response = await fetchWithRetry(
     `${maxApiOrigin(messagesUrl)}/messages/${encodeURIComponent(String(messageId))}`,
     {
       headers: authHeader(token),
-      signal:
-        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-          ? AbortSignal.timeout(timeoutMs)
-          : undefined,
-    }
+      timeoutMs,
+    },
+    3,
+    1000,
+    { fetchImpl }
   );
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -450,9 +485,13 @@ export async function getMaxMessage(messageId, token, messagesUrl, options = {})
 
 export async function listMaxSubscriptions(token, messagesUrl, options = {}) {
   const { fetchImpl = fetch } = options;
-  const response = await fetchImpl(`${maxApiOrigin(messagesUrl)}/subscriptions`, {
-    headers: authHeader(token),
-  });
+  const response = await fetchWithRetry(
+    `${maxApiOrigin(messagesUrl)}/subscriptions`,
+    { headers: authHeader(token) },
+    3,
+    1000,
+    { fetchImpl }
+  );
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(body?.message || `MAX subscriptions API returned ${response.status}`);
@@ -471,11 +510,17 @@ export async function subscribeMaxWebhook(
   options = {}
 ) {
   const { fetchImpl = fetch } = options;
-  const response = await fetchImpl(`${maxApiOrigin(messagesUrl)}/subscriptions`, {
-    method: 'POST',
-    headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url, secret, update_types: updateTypes }),
-  });
+  const response = await fetchWithRetry(
+    `${maxApiOrigin(messagesUrl)}/subscriptions`,
+    {
+      method: 'POST',
+      headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, secret, update_types: updateTypes }),
+    },
+    3,
+    1000,
+    { fetchImpl }
+  );
   const body = await response.json().catch(() => ({}));
   if (!response.ok || body?.success === false) {
     throw new Error(body?.message || `MAX subscription API returned ${response.status}`);

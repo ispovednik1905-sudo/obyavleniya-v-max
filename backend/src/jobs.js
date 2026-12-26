@@ -28,6 +28,7 @@ import {
   normalizeMirrorText,
 } from './channel-mirror.js';
 import { getEffectivePublishChatId } from './settings.js';
+import { fetchWithRetry } from './fetch-retry.js';
 import {
   contentTick,
   publishPostNow,
@@ -332,7 +333,7 @@ async function fetchMaxImage(url) {
   if (typeof url !== 'string' || !url.startsWith('https://')) {
     throw new Error('MAX image URL must use HTTPS');
   }
-  const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  const response = await fetchWithRetry(url, { timeoutMs: 20_000 }, 3, 1000);
   if (!response.ok) throw new Error(`MAX image download failed: ${response.status}`);
   const contentType = (response.headers.get('content-type') || '')
     .split(';')[0]
@@ -843,10 +844,15 @@ async function handlePollMaxChannel(ctx) {
   const url = new URL(config.messagesUrl);
   url.searchParams.set('chat_id', publishChatId);
   url.searchParams.set('count', '20');
-  const response = await fetch(url, {
-    headers: { Authorization: config.botToken },
-    signal: AbortSignal.timeout(15_000),
-  });
+  const response = await fetchWithRetry(
+    url,
+    {
+      headers: { Authorization: config.botToken },
+      timeoutMs: 15_000,
+    },
+    3,
+    1000
+  );
   if (!response.ok) throw new Error(`MAX messages poll failed: ${response.status}`);
   const data = await response.json().catch(() => ({}));
   const messages = Array.isArray(data?.messages) ? data.messages : [];

@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { fetchWithRetry } from './fetch-retry.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
@@ -93,14 +94,19 @@ export function parseLinkPreview(html, baseUrl = '') {
 export async function fetchLinkPreview(sourceUrl) {
   const url = String(sourceUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) throw new Error('link.invalid_url');
-  const response = await fetch(url, {
-    redirect: 'follow',
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; MAX link preview; +https://max.ru)',
-      Accept: 'text/html,application/xhtml+xml',
+  const response = await fetchWithRetry(
+    url,
+    {
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; MAX link preview; +https://max.ru)',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      timeoutMs: FETCH_TIMEOUT_MS,
     },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+    3,
+    1000
+  );
   if (!response.ok) throw new Error(`link.fetch_failed:${response.status}`);
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('html') && !contentType.includes('xml')) {
@@ -126,10 +132,15 @@ export async function fetchLinkPreview(sourceUrl) {
 }
 
 async function downloadImage(imageUrl) {
-  const response = await fetch(imageUrl, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MAX link preview; +https://max.ru)' },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+  const response = await fetchWithRetry(
+    imageUrl,
+    {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MAX link preview; +https://max.ru)' },
+      timeoutMs: FETCH_TIMEOUT_MS,
+    },
+    3,
+    1000
+  );
   if (!response.ok) throw new Error(`link.image_fetch_failed:${response.status}`);
   const length = Number(response.headers.get('content-length') || 0);
   if (length > MAX_IMAGE_BYTES) throw new Error('link.image_too_large');
