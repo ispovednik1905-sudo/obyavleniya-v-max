@@ -2,6 +2,65 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createJobHandlers } from '../src/jobs.js';
 import { JOB_NAMES } from '../src/queue.js';
+import { extractMirroredMessage } from '../src/channel-mirror.js';
+
+const MAX_SELLER_BUTTON = {
+  type: 'inline_keyboard',
+  payload: { buttons: [[{ type: 'open_app', payload: 'user_13117623' }]] },
+};
+
+test('extractMirroredMessage adds a working MAX seller profile link to VK text', () => {
+  const content = extractMirroredMessage(
+    {
+      body: {
+        mid: 'mid.seller',
+        text: 'Квартира\n💰 Цена: 1 ₽\n👤 Продавец: Светлана\nВозрастная маркировка: 0+',
+        attachments: [MAX_SELLER_BUTTON],
+      },
+    },
+    { botUsername: 'se13307714_bot' }
+  );
+  assert.ok(content);
+  assert.match(
+    content.text,
+    /👤 Продавец: Светлана \(https:\/\/max\.ru\/se13307714_bot\?startapp=user_13117623\)/
+  );
+});
+
+test('extractMirroredMessage keeps an existing embedded seller link', () => {
+  const telegramUrl = 'https://t.me/listingshubbot/listingshubbot?startapp=user_6567169969';
+  const content = extractMirroredMessage(
+    {
+      body: {
+        mid: 'mid.tg',
+        text: `Объявление\n👤 Продавец: Александр (${telegramUrl})`,
+        attachments: [MAX_SELLER_BUTTON],
+      },
+    },
+    { botUsername: 'se13307714_bot' }
+  );
+  assert.ok(content);
+  assert.match(content.text, /👤 Продавец: Александр \(https:\/\/t\.me\/listingshubbot\/listingshubbot\?startapp=user_6567169969\)/);
+  assert.equal(content.text.includes('https://max.ru/se13307714_bot'), false);
+});
+
+test('extractMirroredMessage replaces a broken numeric max.ru/u link with the profile deep link', () => {
+  const content = extractMirroredMessage(
+    {
+      body: {
+        mid: 'mid.legacy',
+        text: 'Объявление\n👤 Продавец: Светлана (https://max.ru/u/13117623)',
+        attachments: [MAX_SELLER_BUTTON],
+      },
+    },
+    { botUsername: 'se13307714_bot' }
+  );
+  assert.ok(content);
+  assert.equal(
+    content.text,
+    'Объявление\n👤 Продавец: Светлана (https://max.ru/se13307714_bot?startapp=user_13117623)'
+  );
+});
 
 function createMirrorCtx({
   vkCalls,
