@@ -172,7 +172,7 @@ export async function enqueueContentGenerate(queue, { postId, republish = false 
   return queue.add(
     JOB_NAMES.contentGenerate,
     { postId: Number(postId), republish: Boolean(republish) },
-    { jobId, attempts: 1 }
+    { jobId, attempts: 1, priority: 10 }
   );
 }
 
@@ -182,7 +182,7 @@ export async function enqueueContentRegenerateImage(queue, { postId }) {
   return queue.add(
     JOB_NAMES.contentRegenerateImage,
     { postId: Number(postId) },
-    { jobId, attempts: 1 }
+    { jobId, attempts: 1, priority: 10 }
   );
 }
 
@@ -192,7 +192,7 @@ export async function enqueueContentPublish(queue, { postId, republish = false, 
   return queue.add(
     JOB_NAMES.contentPublish,
     { postId: Number(postId), republish: Boolean(republish), force: Boolean(force) },
-    { jobId, attempts: 1 }
+    { jobId, attempts: 1, priority: 1 }
   );
 }
 
