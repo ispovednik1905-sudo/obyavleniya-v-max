@@ -136,11 +136,11 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
        (title, max_chat_id, link, enabled, timezone, schedule_days, schedule_times,
         posts_per_month, daily_cap, image_size, plan_system_prompt, plan_user_template,
         post_system_prompt, post_user_template, manifest_note, image_style_prompt,
-        image_prompt_template, retry_delays, max_attempts)
+        image_prompt_template, retry_delays, max_attempts, video_posts_per_day)
      VALUES ('Job test channel', '-999000222', 'https://max.ru/test', TRUE, 'Asia/Krasnoyarsk',
              ARRAY[1,2,3,4,5,6,7]::SMALLINT[], ARRAY['10:00']::TEXT[],
              3, 1, '1024x1536', 'PLAN', 'COUNT {{count}}', 'POST', 'POST {{topic}}', 'manifest',
-             'style', '{{style}} {{topic}} {{image_prompt}}', '0,0', 2)
+             'style', '{{style}} {{topic}} {{image_prompt}}', '0,0', 2, 0)
      RETURNING id`
   );
   channelId = Number(inserted.rows[0].id);
