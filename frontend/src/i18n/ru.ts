@@ -736,7 +736,7 @@ export const ru: Record<string, string> = {
   'content.ads.check.missing_category': 'Выберите категорию рекламы',
   'content.ads.check.missing_advertiser': 'Выберите рекламодателя',
   'content.ads.check.missing_advertiser_inn': 'Укажите ИНН рекламодателя',
-  'content.ads.check.missing_erid': 'Укажите erid (получается в ОРД)',
+  'content.ads.check.missing_erid': 'Поле erid не заполнено — проверьте, что erid есть в ссылке (?erid=...) или у рекламодателя/ОРД',
   'content.ads.check.prohibited_goods': 'Текст содержит признаки запрещённой к рекламе категории',
   'content.ads.check.currency_not_rub': 'Цены должны быть указаны в рублях',
   'content.ads.check.forbidden_claim': 'Найдены недостоверные гарантии/запрещённые формулировки',
