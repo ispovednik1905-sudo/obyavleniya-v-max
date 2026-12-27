@@ -60,6 +60,12 @@ test('autoFormat keeps the final question bold before poll options and formats p
     { title: 'Заголовок' }
   );
   assert.match(inline, /💬 <b>Что оказалось рабочим, а что — демо\?<\/b> Напишите в комментариях\./);
+  const withTags = autoFormatContentText(
+    'Лид.\n\nВопрос?\n\n👍 — Да\n👎 — Нет\n\nГолосуйте реакциями или пишите в комментариях.\n\n#тег',
+    { title: 'Считаем цену' }
+  );
+  assert.match(withTags, /\n\nГолосуйте реакциями или пишите в комментариях\.\n\n#тег$/);
+  assert.doesNotMatch(withTags, /<b>Голосуйте/);
 });
 
 test('ad recurrence normalization validates daily, weekly and monthly rules', () => {

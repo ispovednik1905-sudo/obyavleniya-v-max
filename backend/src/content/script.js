@@ -195,7 +195,12 @@ export function autoFormatContentText(text, { title = '' } = {}) {
   const total = blocks.length;
   return blocks
     .map((block, index) => {
-      if (isHeadingBlock(block, index, total)) {
+      const previousFirstLine = (blocks[index - 1] || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .find(Boolean);
+      const previousIsPoll = Boolean(previousFirstLine && POLL_OPTION_LINE_RE.test(previousFirstLine));
+      if (!previousIsPoll && isHeadingBlock(block, index, total)) {
         const existingEmoji = EMOJI_LEAD_RE.exec(block);
         const emoji = existingEmoji ? existingEmoji[1] : pickSemanticEmoji(block, title);
         const label = existingEmoji ? block.slice(existingEmoji[0].length).trim() : block;
