@@ -153,6 +153,8 @@ test('script HTML helpers sanitize model markup and auto-format plain posts', ()
   assert.match(formatted, /1\. <b>Кэшируйте стабильный префикс\.<\/b> Это экономит входные токены\./);
   assert.match(formatted, /💬 <b>Что у вас дало наибольшую экономию\?<\/b>/);
   assert.match(formatted, /^<b>Лид поста:<\/b> кратко и по делу\./);
+  const ordinalFormatted = autoFormatContentText('Первый приём — мерить на своём срезе. Возьмите выборку.', { title: 'Метрики' });
+  assert.match(ordinalFormatted, /^.+ <b>Первый приём — мерить на своём срезе\.<\/b> Возьмите выборку\./);
   assert.equal(
     scriptCheck(`<b>${'а'.repeat(500)}</b>`).ok,
     true
