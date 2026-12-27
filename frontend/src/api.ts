@@ -569,11 +569,15 @@ export async function getAdGuide(token: string | null): Promise<{ title: string;
   return adminRequest(token, '/admin/ads/guide');
 }
 
-export async function downloadAdGuide(token: string | null): Promise<Blob> {
+export async function downloadAdGuide(token: string | null, format: 'md' | 'pdf' = 'md'): Promise<Blob> {
   const headers: Record<string, string> = token
     ? { Authorization: `Bearer ${token}` }
     : initDataHeaders();
-  const response = await fetch(`${API}/admin/ads/guide/download`, { headers });
+  const url =
+    format === 'pdf'
+      ? `${API}/admin/ads/guide/download.pdf`
+      : `${API}/admin/ads/guide/download`;
+  const response = await fetch(url, { headers });
   if (!response.ok) throw new ApiError('server.error', `HTTP ${response.status}`);
   return response.blob();
 }

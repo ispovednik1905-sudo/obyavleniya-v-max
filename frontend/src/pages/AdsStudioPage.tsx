@@ -810,14 +810,14 @@ export default function AdsStudioPage({ token }: { token: string | null }) {
     }
   }
 
-  async function downloadGuide() {
-    setBusy('guide');
+  async function downloadGuide(format: 'md' | 'pdf') {
+    setBusy(`guide-${format}`);
     try {
-      const blob = await downloadAdGuide(token);
+      const blob = await downloadAdGuide(token, format);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = 'ad-studio-guide.md';
+      anchor.download = `ad-studio-guide.${format}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -1654,8 +1654,11 @@ export default function AdsStudioPage({ token }: { token: string | null }) {
         <>
           <div className="content-card-head">
             <strong>{t('content.ads.studio.tab.guide')}</strong>
-            <button type="button" disabled={busy === 'guide'} onClick={() => void downloadGuide()}>
+            <button type="button" disabled={busy === 'guide-md'} onClick={() => void downloadGuide('md')}>
               {t('content.ads.guide.download')}
+            </button>
+            <button type="button" disabled={busy === 'guide-pdf'} onClick={() => void downloadGuide('pdf')}>
+              {t('content.ads.guide.downloadPdf')}
             </button>
           </div>
           {guide ? (
