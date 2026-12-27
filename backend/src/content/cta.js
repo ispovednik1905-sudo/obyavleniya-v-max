@@ -37,7 +37,10 @@ export function extractFinalQuestion(text) {
         .replace(/^💬\s*/u, '')
         .replace(/<[^>]*>/g, '')
         .trim();
-      if (/\?\s*$/.test(line)) return line;
+      const matches = [...line.matchAll(/[^.!?\n]*\?/gu)];
+      if (matches.length) {
+        return matches[matches.length - 1][0].trim();
+      }
     }
   }
   return '';
