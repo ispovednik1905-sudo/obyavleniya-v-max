@@ -417,3 +417,6 @@ button:active { transform: translateY(1px); }
 .ads-calendar-cell.empty { background: #fafbfc; }
 .ads-calendar-event { background: #eef7ff; color: #1668a8; border-radius: 5px; padding: 2px 4px; overflow-wrap: anywhere; }
 .ads-guide { white-space: pre-wrap; background: #f7fafc; border: 1px solid #e4e9ef; border-radius: 12px; padding: 14px; font-size: 13px; line-height: 1.5; max-height: 70vh; overflow: auto; }
+
+.ads-preset-row, .ads-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.ads-preset-row button, .ads-chip-row button { padding: 5px 8px; font-size: 12px; }

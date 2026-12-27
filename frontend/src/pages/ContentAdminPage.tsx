@@ -1341,6 +1341,62 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 value={settingsForm.videoWhitelistSources}
                 onChange={(event) => updateSettings('videoWhitelistSources', event.target.value)}
               />
+              <small className="muted">{t('content.settings.videoWhitelistHint')}</small>
+              <span className="ads-preset-row">
+                <small>{t('content.settings.videoWhitelistPresets')}</small>
+                {['pexels.com', 'pixabay.com', 'mixkit.co', 'coverr.co'].map((domain) => (
+                  <button
+                    key={domain}
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      const current = settingsForm.videoWhitelistSources
+                        .split(/[\n,;]+/)
+                        .map((item) => item.trim())
+                        .filter(Boolean);
+                      if (!current.includes(domain)) {
+                        updateSettings('videoWhitelistSources', [...current, domain].join('\n'));
+                      }
+                    }}
+                  >
+                    + {domain}
+                  </button>
+                ))}
+              </span>
+              <span className="ads-chip-row">
+                <small>{t('content.settings.videoWhitelistChips')}</small>
+                {settingsForm.videoWhitelistSources
+                  .split(/[\n,;]+/)
+                  .map((item) => item.trim())
+                  .filter(Boolean).length === 0 ? (
+                  <small className="muted">{t('content.settings.videoWhitelistEmpty')}</small>
+                ) : (
+                  settingsForm.videoWhitelistSources
+                    .split(/[\n,;]+/)
+                    .map((item) => item.trim())
+                    .filter(Boolean)
+                    .map((domain) => (
+                      <button
+                        key={domain}
+                        type="button"
+                        className="secondary-button"
+                        title={t('content.settings.videoWhitelistRemove', { domain })}
+                        onClick={() =>
+                          updateSettings(
+                            'videoWhitelistSources',
+                            settingsForm.videoWhitelistSources
+                              .split(/[\n,;]+/)
+                              .map((item) => item.trim())
+                              .filter((item) => item && item !== domain)
+                              .join('\n')
+                          )
+                        }
+                      >
+                        {domain} ×
+                      </button>
+                    ))
+                )}
+              </span>
             </label>
           </div>
           <div className="content-plan-row">
@@ -1382,6 +1438,12 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
           {videoTestResult ? (
             <div className="content-card">
               <small>{videoTestResult.queries.join(' · ')}</small>
+              {videoTestResult.errors?.length ? (
+                <small className="error">
+                  {t('content.settings.videoTestErrors')}{' '}
+                  {videoTestResult.errors.map((item) => item.error).join('; ')}
+                </small>
+              ) : null}
               {videoTestResult.candidates.length === 0 ? (
                 <p className="muted">{t('content.settings.videoTestEmpty')}</p>
               ) : (
