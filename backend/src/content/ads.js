@@ -304,7 +304,7 @@ export function validateAdCompliance(row, advertiser = null) {
   if (!AD_CATEGORIES.has(category)) errors.push('missing_category');
   if (!advertiser || !String(advertiser.name || '').trim()) errors.push('missing_advertiser');
   else if (!String(advertiser.inn || '').trim()) errors.push('missing_advertiser_inn');
-  if (!erid) errors.push('missing_erid');
+  if (!erid) warnings.push('missing_erid');
   if (PROHIBITED_RE.test(text)) errors.push('prohibited_goods');
   if (FOREIGN_PRICE_RE.test(text) && !RUB_PRICE_RE.test(text)) errors.push('currency_not_rub');
   const forbidden = FORBIDDEN_CLAIM_RE.test(text);

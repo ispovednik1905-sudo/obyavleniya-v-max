@@ -268,7 +268,7 @@ function validateForm(form: TemplateForm, advertiser: Advertiser | null): { erro
   if (!text) errors.push('missing_text');
   if (!form.advertiserId || !advertiser || !advertiser.name.trim()) errors.push('missing_advertiser');
   else if (!advertiser.inn.trim()) errors.push('missing_advertiser_inn');
-  if (!form.erid.trim()) errors.push('missing_erid');
+  if (!form.erid.trim()) warnings.push('missing_erid');
   if (/(алкогол|спиртн|пивн|водк|табак|никотин|вейп|кальян|казино|букмекер|ставки на спорт|криптовалют|биткоин|наркотик|психотроп|оружи|взрывчат|дипломн|диссертац)/i.test(text)) {
     errors.push('prohibited_goods');
   }
@@ -924,7 +924,7 @@ export default function AdsStudioPage({ token }: { token: string | null }) {
       </label>
       <label>
         {t('content.ads.field.erid')}
-        <input required value={form.erid} onChange={(event) => upd('erid', event.target.value)} />
+        <input value={form.erid} onChange={(event) => upd('erid', event.target.value)} />
       </label>
       <label>
         {t('content.ads.field.links')}

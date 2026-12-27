@@ -176,7 +176,10 @@ test('ad compliance validates marking, categories and mandatory disclaimers', ()
     license_info: 'Лицензия № 123',
   };
   assert.deepEqual(validateAdCompliance(base, advertiser).errors, []);
-  assert.ok(validateAdCompliance({ ...base, erid: '' }, advertiser).errors.includes('missing_erid'));
+  const withoutErid = validateAdCompliance({ ...base, erid: '' }, advertiser);
+  assert.equal(withoutErid.ok, true);
+  assert.ok(withoutErid.warnings.includes('missing_erid'));
+  assert.equal(withoutErid.errors.includes('missing_erid'), false);
   assert.ok(validateAdCompliance({ ...base, license_info: '' }, advertiser).errors.includes('missing_license'));
   assert.ok(
     validateAdCompliance({ ...base, text: 'Вебинар по алкоголю для всех' }, advertiser).errors.includes('prohibited_goods')
