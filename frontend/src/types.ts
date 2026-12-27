@@ -322,3 +322,82 @@ export type RecurringPost = {
   createdAt: string;
   updatedAt: string;
 };
+export type AdMedia = {
+  index: number;
+  mime: string;
+  width: number | null;
+  height: number | null;
+};
+
+export type AdTemplate = {
+  id: number;
+  name: string;
+  text: string;
+  linksText: string;
+  legalText: string;
+  media: AdMedia[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdChannel = {
+  chatId: string;
+  title: string;
+  source: 'content' | 'max_chat';
+  isAdmin: boolean | null;
+  enabled: boolean;
+};
+
+export type AdRecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
+
+export type AdRecurrence = {
+  frequency: AdRecurrenceFrequency;
+  time: string;
+  days: number[];
+  dayOfMonth: number | null;
+};
+
+export type AdScheduleStatus = 'active' | 'paused' | 'done' | 'cancelled';
+
+export type AdSchedule = {
+  id: number;
+  templateId: number | null;
+  name: string;
+  text: string;
+  linksText: string;
+  legalText: string;
+  media: AdMedia[];
+  maxChatIds: string[];
+  timezone: string;
+  scheduleType: 'once' | 'recurring';
+  publishAt: string | null;
+  publishAtLocal: string;
+  recurrence: AdRecurrence;
+  pinDurationMinutes: number;
+  enabled: boolean;
+  status: AdScheduleStatus;
+  lastSlotKey: string | null;
+  lastPublishedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdPublicationStatus = 'scheduled' | 'sending' | 'published' | 'failed' | 'cancelled';
+
+export type AdPublication = {
+  id: number;
+  scheduleId: number;
+  templateId: number | null;
+  maxChatId: string;
+  scheduledFor: string;
+  status: AdPublicationStatus;
+  attempts: number;
+  maxMessageId: string | null;
+  pinnedUntil: string | null;
+  unpinnedAt: string | null;
+  error: string | null;
+  sentAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};

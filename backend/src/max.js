@@ -437,6 +437,58 @@ export async function unpinMaxMessage(chatId, token, messagesUrl, options = {}) 
   return true;
 }
 
+export async function getPinnedMaxMessage(chatId, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch } = options;
+  if (!token || !chatId) {
+    throw new Error('MAX_BOT_TOKEN and chat ID are required');
+  }
+  const response = await fetchWithRetry(
+    `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}/pin`,
+    { headers: authHeader(token) },
+    3,
+    1000,
+    { fetchImpl }
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const error = new Error(`MAX get pinned message failed: ${response.status}`);
+    error.status = response.status;
+    throw withRetryAfter(error, response);
+  }
+  const body = await response.json().catch(() => null);
+  if (!body || typeof body !== 'object') return null;
+  const message = body.message && typeof body.message === 'object' ? body.message : body;
+  const mid = message?.body?.mid ?? message?.mid ?? null;
+  return mid ? String(mid) : null;
+}
+
+export async function getMaxSelfMembership(chatId, token, messagesUrl, options = {}) {
+  const { fetchImpl = fetch, timeoutMs = 10_000 } = options;
+  if (!token || !chatId) {
+    throw new Error('MAX_BOT_TOKEN and chat ID are required');
+  }
+  await waitForMaxRateLimit(chatId);
+  const response = await fetchWithRetry(
+    `${maxApiOrigin(messagesUrl)}/chats/${encodeURIComponent(String(chatId))}/members/me`,
+    {
+      headers: authHeader(token),
+      timeoutMs,
+    },
+    3,
+    1000,
+    { fetchImpl }
+  );
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null);
+  if (!body || typeof body !== 'object') return null;
+  return {
+    userId: body.user_id ?? body.userId ?? null,
+    isAdmin: body.is_admin === true || body.isAdmin === true,
+    isOwner: body.is_owner === true || body.isOwner === true,
+    permissions: Array.isArray(body.permissions) ? body.permissions.map(String) : [],
+  };
+}
+
 export async function getMaxChat(chatId, token, messagesUrl, options = {}) {
   const { fetchImpl = fetch, timeoutMs = 5000 } = options;
   const response = await fetchWithRetry(

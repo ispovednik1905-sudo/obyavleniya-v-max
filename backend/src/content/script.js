@@ -38,6 +38,7 @@ const ALLOWED_HTML_TAGS = new Set([
 ]);
 const ALLOWED_TAG_RE = /^<(\/?)\s*([a-zA-Z]+)(?:\s[^>]*)?\s*>$/;
 const EMOJI_LEAD_RE = /^([\p{Extended_Pictographic}](?:[\uFE0F\u200D\p{Extended_Pictographic}]*))\s*/u;
+const POLL_OPTION_LINE_RE = /^([\p{Extended_Pictographic}](?:[\uFE0F\u200D\p{Extended_Pictographic}]*))\s*[—–-]\s+(.+)$/u;
 const ORDINAL_LEAD_RE =
   /^(Первый|Вторая|Второй|Третье|Третий|Четвертый|Четвёртый|Пятый|Шестой|Седьмой|Восьмой|Девятый|Десятый|Важно|Главное|Итог|Вывод|Моё мнение|Мое мнение|Мнение|Совет|Правило)(?![А-Яа-яЁё])/i;
 const EMOJI_RULES = [
@@ -143,7 +144,11 @@ function isHeadingBlock(block, index, total) {
   return true;
 }
 
-function formatContentLine(line, { isLast = false, title = '' } = {}) {
+function formatContentLine(line, { isLast = false, isFinalQuestion = false, title = '' } = {}) {
+  const pollOption = POLL_OPTION_LINE_RE.exec(line);
+  if (pollOption) {
+    return `${pollOption[1]} — <b>${escapeHtmlText(pollOption[2].trim())}</b>`;
+  }
   const numbered = /^(\d+[.)])\s+(.+)$/u.exec(line);
   if (numbered) {
     const [lead, rest] = splitContentLead(numbered[2], 120);
@@ -156,7 +161,7 @@ function formatContentLine(line, { isLast = false, title = '' } = {}) {
     if (!rest) return `• <b>${escapeHtmlText(lead)}</b>`;
     return `• <b>${escapeHtmlText(lead)}</b> ${escapeHtmlText(rest)}`;
   }
-  if (isLast && /\?\s*$/u.test(line) && line.length <= 350) {
+  if ((isLast || isFinalQuestion) && /\?\s*$/u.test(line) && line.length <= 350) {
     return `💬 <b>${escapeHtmlText(line)}</b>`;
   }
   const emojiLead = EMOJI_LEAD_RE.exec(line);
@@ -194,10 +199,23 @@ export function autoFormatContentText(text, { title = '' } = {}) {
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
+      const nextFirstLine = (blocks[index + 1] || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .find(Boolean);
+      const nextIsPoll = Boolean(nextFirstLine && POLL_OPTION_LINE_RE.test(nextFirstLine));
+      const isLastBlock = index === total - 1;
+      const isFinalQuestion =
+        !isLastBlock &&
+        nextIsPoll &&
+        lines.length === 1 &&
+        /\?\s*$/u.test(lines[0]) &&
+        lines[0].length <= 350;
       return lines
         .map((line) =>
           formatContentLine(line, {
-            isLast: index === total - 1 && lines.length === 1,
+            isLast: isLastBlock && lines.length === 1,
+            isFinalQuestion,
             title,
           })
         )

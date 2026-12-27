@@ -411,3 +411,70 @@ export const contentNotificationReadSchema = {
     all: { type: 'boolean' },
   },
 };
+const adRecurrenceSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly'] },
+    time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+    days: {
+      type: 'array',
+      maxItems: 7,
+      uniqueItems: true,
+      items: { type: 'integer', minimum: 1, maximum: 7 },
+    },
+    dayOfMonth: { type: 'integer', minimum: 1, maximum: 31 },
+  },
+};
+
+const adTemplateProperties = {
+  name: { type: 'string', maxLength: 200 },
+  text: { type: 'string', maxLength: 4000 },
+  linksText: { type: 'string', maxLength: 1500 },
+  legalText: { type: 'string', maxLength: 1000 },
+};
+
+export const adTemplateBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['text'],
+  properties: adTemplateProperties,
+};
+
+export const adTemplatePatchSchema = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: adTemplateProperties,
+};
+
+const adScheduleProperties = {
+  templateId: { type: 'integer', minimum: 1 },
+  name: { type: 'string', maxLength: 200 },
+  maxChatIds: {
+    type: 'array',
+    minItems: 1,
+    maxItems: 50,
+    items: { type: 'string', pattern: '^-?\\d{1,30}$' },
+  },
+  timezone: { type: 'string', minLength: 1, maxLength: 64 },
+  scheduleType: { type: 'string', enum: ['once', 'recurring'] },
+  publishAtLocal: { type: 'string', maxLength: 32 },
+  recurrence: adRecurrenceSchema,
+  pinDurationMinutes: { type: 'integer', minimum: 0, maximum: 525600 },
+  enabled: { type: 'boolean' },
+};
+
+export const adScheduleBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['templateId', 'maxChatIds', 'scheduleType'],
+  properties: adScheduleProperties,
+};
+
+export const adSchedulePatchSchema = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: adScheduleProperties,
+};
