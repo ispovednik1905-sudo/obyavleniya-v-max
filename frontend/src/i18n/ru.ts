@@ -681,6 +681,7 @@ export const ru: Record<string, string> = {
   'content.ads.studio.tab.advertisers': 'Рекламодатели',
   'content.ads.studio.tab.guide': 'Инструкция',
   'content.ads.guide.download': 'Скачать инструкцию (.md)',
+  'content.ads.guide.downloadPdf': 'Скачать инструкцию (PDF)',
   'content.ads.guide.loading': 'Загрузка инструкции…',
   'content.ads.guide.downloaded': 'Инструкция скачана',
   'content.ads.advertiser.add': 'Добавить рекламодателя',

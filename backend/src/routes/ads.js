@@ -15,6 +15,7 @@ import {
 import { isPathInside } from '../upload.js';
 import { isValidTimezone } from '../content/scheduling.js';
 import { AD_STUDIO_GUIDE } from '../content/ad-studio-guide.js';
+import { renderAdGuidePdf } from '../content/ad-guide-pdf.js';
 import {
   AD_CATEGORIES,
   AD_VIDEO_EXTENSIONS,
@@ -213,8 +214,21 @@ export function registerAdsRoutes(app, ctx) {
     return { title: 'Инструкция по рекламной студии', markdown: AD_STUDIO_GUIDE };
   });
 
+  async function sendGuidePdf(reply) {
+    const pdf = await renderAdGuidePdf(AD_STUDIO_GUIDE);
+    reply.header('Content-Disposition', 'attachment; filename="ad-studio-guide.pdf"');
+    reply.type('application/pdf');
+    return reply.send(pdf);
+  }
+
+  app.get('/api/admin/ads/guide/download.pdf', async (request, reply) => {
+    await admin(request);
+    return sendGuidePdf(reply);
+  });
+
   app.get('/api/admin/ads/guide/download', async (request, reply) => {
     await admin(request);
+    if (request.query?.format === 'pdf') return sendGuidePdf(reply);
     reply.header('Content-Disposition', 'attachment; filename="ad-studio-guide.md"');
     reply.type('text/markdown; charset=utf-8');
     return reply.send(AD_STUDIO_GUIDE);
@@ -588,7 +602,7 @@ export function registerAdsRoutes(app, ctx) {
       const timing = resolveScheduleTiming(body);
       const advertiser = await loadAdvertiser(pool, template.advertiser_id);
       await assertCompliant(template, advertiser);
-      const legalText = String(template.legal_text || '').trim() || buildLegalBlock(advertiser, template.erid);
+      const legalText = buildLegalBlock(advertiser, template.erid);
       const pinDurationMinutes = Number.isInteger(body.pinDurationMinutes) ? body.pinDurationMinutes : 0;
       const result = await pool.query(
         `INSERT INTO ad_schedules
