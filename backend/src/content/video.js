@@ -425,9 +425,17 @@ export async function findVideoForPost(ctx, { channel, post, generated }) {
   if (settings.searchMode === 'sites' && !settings.sites.length) {
     return { fallback: true, reason: 'video_no_sites' };
   }
-  const queries = (
-    await generateVideoQueries(ctx, { title: generated?.title || post?.title, topic: post?.topic })
-  ).slice(0, 2);
+  const aiQueries = await generateVideoQueries(ctx, {
+    title: generated?.title || post?.title,
+    topic: post?.topic,
+  });
+  const fallbackQueries = [
+    'artificial intelligence office',
+    'office automation technology',
+    'business technology abstract',
+    'robot technology',
+  ];
+  const queries = [...new Set([...aiQueries, ...fallbackQueries])].slice(0, 5);
   if (!queries.length) return { fallback: true, reason: 'video_no_query' };
   let attempts = 0;
   for (const query of queries) {
