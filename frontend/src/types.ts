@@ -219,11 +219,24 @@ export type ContentChannel = {
   retryDelays: string;
   maxAttempts: number;
   staleAfterMinutes: number;
+  videoPostsPerDay: number;
+  videoSlots: string[];
+  videoSearchMode: 'plusvibe' | 'web' | 'sites';
+  videoSites: string;
+  videoSearchResults: number;
+  videoMaxAttempts: number;
+  videoMinSeconds: number;
+  videoMaxSeconds: number;
+  videoProcessMode: 'transcode' | 'skip' | 'fallback';
+  videoAttributionMode: 'auto' | 'always' | 'never';
+  videoWhitelistOnly: boolean;
+  videoWhitelistSources: string;
+  videoFallbackCover: boolean;
   createdAt: string;
   updatedAt: string;
 };
 
-export type ContentPostCtype = 'post' | 'screenshot' | 'scheme';
+export type ContentPostCtype = 'post' | 'screenshot' | 'scheme' | 'video';
 export type ContentPostStatus =
   | 'planned'
   | 'generating'
@@ -252,6 +265,7 @@ export type ContentPost = {
   retryAt: string | null;
   maxMessageId: string | null;
   pinned: boolean;
+  videoMeta?: Record<string, unknown>;
   error: string | null;
   generatedAt: string | null;
   sentAt: string | null;

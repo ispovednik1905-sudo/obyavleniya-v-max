@@ -2,7 +2,7 @@ export const MIN_TEXT_LENGTH = 500;
 export const MAX_TEXT_LENGTH = 3500;
 export const MAX_TOPIC_LENGTH = 120;
 export const MAX_TITLE_LENGTH = 200;
-export const VALID_CTYPES = new Set(['post', 'screenshot', 'scheme']);
+export const VALID_CTYPES = new Set(['post', 'screenshot', 'scheme', 'video']);
 
 export function renderTemplate(template, params = {}) {
   return String(template ?? '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, name) => {

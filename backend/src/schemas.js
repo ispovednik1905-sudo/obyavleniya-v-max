@@ -326,6 +326,23 @@ const contentChannelProperties = {
   retryDelays: { type: 'string', pattern: '^(\\d+(,\\d+)*)?$', maxLength: 100 },
   maxAttempts: { type: 'integer', minimum: 1, maximum: 10 },
   staleAfterMinutes: { type: 'integer', minimum: 5, maximum: 10080 },
+  videoPostsPerDay: { type: 'integer', minimum: 0, maximum: 10 },
+  videoSlots: {
+    type: 'array',
+    maxItems: 24,
+    items: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
+  },
+  videoSearchMode: { type: 'string', enum: ['plusvibe', 'web', 'sites'] },
+  videoSites: { type: 'string', maxLength: 2000 },
+  videoSearchResults: { type: 'integer', minimum: 1, maximum: 20 },
+  videoMaxAttempts: { type: 'integer', minimum: 1, maximum: 10 },
+  videoMinSeconds: { type: 'integer', minimum: 0, maximum: 600 },
+  videoMaxSeconds: { type: 'integer', minimum: 3, maximum: 600 },
+  videoProcessMode: { type: 'string', enum: ['transcode', 'skip', 'fallback'] },
+  videoAttributionMode: { type: 'string', enum: ['auto', 'always', 'never'] },
+  videoWhitelistOnly: { type: 'boolean' },
+  videoWhitelistSources: { type: 'string', maxLength: 2000 },
+  videoFallbackCover: { type: 'boolean' },
 };
 
 export const contentChannelBodySchema = {
@@ -360,7 +377,7 @@ export const contentPostPatchSchema = {
     topic: { type: 'string', minLength: 1, maxLength: 255 },
     title: { type: 'string', maxLength: 200 },
     text: { type: 'string', maxLength: 4000 },
-    ctype: { type: 'string', enum: ['post', 'screenshot', 'scheme'] },
+    ctype: { type: 'string', enum: ['post', 'screenshot', 'scheme', 'video'] },
   },
 };
 
