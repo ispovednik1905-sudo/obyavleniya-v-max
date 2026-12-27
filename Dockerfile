@@ -10,6 +10,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl tzdata fontconfig fonts-dejavu-core ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+ARG YT_DLP_VERSION=2026.12.12
+RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp_linux" -o /usr/local/bin/yt-dlp \
+    && echo "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a  /usr/local/bin/yt-dlp" | sha256sum -c - \
+    && chmod +x /usr/local/bin/yt-dlp \
+    && /usr/local/bin/yt-dlp --version
+
 COPY infra/certs/russian_trusted_root_ca.pem /usr/local/share/ca-certificates/russian_trusted_root_ca.crt
 RUN update-ca-certificates
 
