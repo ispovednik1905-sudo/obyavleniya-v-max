@@ -8,6 +8,7 @@ import { uploadImage, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from 
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
 import {
+  hasForeignScript,
   normalizeCtype,
   normalizeGeneratedPost,
   normalizeTopic,
@@ -450,6 +451,7 @@ function normalizeArtSpec(obj, fallbackPrompt) {
     .trim()
     .replace(/^["«»'`]+|["«»'`]+$/g, '')
     .trim();
+  if (textOnImage && hasForeignScript(textOnImage)) textOnImage = '';
   if (textOnImage) {
     const words = textOnImage.split(/\s+/).filter(Boolean);
     if (words.length > 6) textOnImage = words.slice(0, 6).join(' ');
@@ -984,6 +986,9 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
     });
     const generated = normalizeGeneratedPost(result.obj, post.topic, post.ctype);
     if (!generated) throw new PlusVibeError('content.provider_empty_response', 502);
+    if (hasForeignScript(generated.title)) {
+      throw new PlusVibeError('content.script_failed', 422, 'foreign_script_title');
+    }
     const check = scriptCheck(generated.text, post.stop_phrases);
     if (!check.ok) throw new PlusVibeError('content.script_failed', 422, check.reason);
     const media = await generateMediaForPost(ctx, {

@@ -16,6 +16,14 @@ export function normalizeCtype(value, fallback = 'post') {
   return VALID_CTYPES.has(normalized) ? normalized : fallback;
 }
 
+const FOREIGN_SCRIPT_PATTERN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Thai}\p{Script=Devanagari}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Greek}]/u;
+const CYRILLIC_PATTERN = /[А-Яа-яЁё]/;
+
+export function hasForeignScript(value) {
+  return FOREIGN_SCRIPT_PATTERN.test(String(value ?? ''));
+}
+
 export function scriptCheck(text, stopPhrases = []) {
   const value = String(text ?? '').trim();
   if (value.length < MIN_TEXT_LENGTH) {
@@ -23,6 +31,12 @@ export function scriptCheck(text, stopPhrases = []) {
   }
   if (value.length > MAX_TEXT_LENGTH) {
     return { ok: false, reason: `too_long:${value.length}` };
+  }
+  if (hasForeignScript(value)) {
+    return { ok: false, reason: 'foreign_script' };
+  }
+  if (!CYRILLIC_PATTERN.test(value)) {
+    return { ok: false, reason: 'not_russian' };
   }
   const lower = value.toLowerCase();
   for (const phrase of Array.isArray(stopPhrases) ? stopPhrases : []) {

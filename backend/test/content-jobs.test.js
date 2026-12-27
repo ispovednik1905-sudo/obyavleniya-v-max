@@ -108,7 +108,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
         };
       }
       return {
-        obj: { title: 'Generated title', text: 'A'.repeat(520), image_prompt: 'art prompt' },
+        obj: { title: 'Generated title', text: 'А'.repeat(520), image_prompt: 'art prompt' },
         usage: { prompt_tokens: 20, completion_tokens: 10 },
         costRub: 0.1,
       };
@@ -162,7 +162,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   assert.equal(generated.ok, true);
   const readyPost = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
   assert.equal(readyPost.status, 'ready');
-  assert.equal(readyPost.text, 'A'.repeat(520));
+  assert.equal(readyPost.text, 'А'.repeat(520));
   assert.equal(readyPost.title, 'Generated title');
   assert.ok(readyPost.media_path);
   await fs.access(readyPost.media_path);
@@ -179,7 +179,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   assert.equal(sentPost.max_message_id, 'mid.test.1');
   assert.equal(sentPost.pinned, true);
   const firstPublishCall = fakeMax.calls.find((call) => call.method === 'POST' && call.path === '/messages');
-  assert.equal(firstPublishCall.body.text, 'A'.repeat(520));
+  assert.equal(firstPublishCall.body.text, 'А'.repeat(520));
   assert.equal(firstPublishCall.body.format, undefined);
   assert.ok(firstPublishCall.query.includes('chat_id=-999000222'));
   assert.ok(fakeMax.calls.some((call) => call.method === 'POST' && call.path === '/uploads'));
@@ -204,7 +204,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   assert.equal(imageCalls.at(-1).referenceImages.length, 4);
   assert.equal(imageCalls.at(-1).prompt.includes('art prompt'), true);
   const imageReposted = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [first.id])).rows[0];
-  assert.equal(imageReposted.text, 'A'.repeat(520));
+  assert.equal(imageReposted.text, 'А'.repeat(520));
   assert.equal(imageReposted.status, 'sent');
   assert.notEqual(imageReposted.max_message_id, 'mid.test.2');
   assert.equal(imageReposted.pinned, true);
@@ -290,7 +290,7 @@ test('content jobs: art direction, web research, vision QA retry and image metad
         };
       }
       return {
-        obj: { title: 'Generated title', text: 'B'.repeat(520), image_prompt: 'art hint' },
+        obj: { title: 'Generated title', text: 'Б'.repeat(520), image_prompt: 'art hint' },
         usage: { prompt_tokens: 20, completion_tokens: 10 },
         costRub: 0.01,
       };
@@ -383,7 +383,7 @@ test('content jobs: art direction, web research, vision QA retry and image metad
 
   const saved = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [postId])).rows[0];
   assert.equal(saved.status, 'ready');
-  assert.equal(saved.text, 'B'.repeat(520));
+  assert.equal(saved.text, 'Б'.repeat(520));
   assert.equal(saved.image_text, 'Пять приёмов для агента');
   assert.equal(saved.image_meta.art.peopleCount, 2);
   assert.deepEqual(saved.image_meta.art.people, ['мужчина 35 лет, инженер', 'девочка 9 лет']);
