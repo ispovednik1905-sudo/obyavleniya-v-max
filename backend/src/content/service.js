@@ -30,6 +30,23 @@ const RESEARCH_TTL_DAYS = 7;
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+function escapeMaxHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function formatContentPostMessage(post) {
+  const title = String(post?.title || '').trim();
+  const text = String(post?.text || '').trim();
+  if (!title) return { text, format: '' };
+  return {
+    text: `📌 <b>${escapeMaxHtml(title)}</b>\n\n${escapeMaxHtml(text)}`,
+    format: 'html',
+  };
+}
 const FEWSHOT_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fewshot');
 const FEWSHOT_FILES = [
   'context_window.jpg',
@@ -804,12 +821,13 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
       );
       attachments.push({ type: 'image', payload: { token } });
     }
+    const message = formatContentPostMessage(post);
     const published = await publishMaxMessage(
       {
         chatId: post.max_chat_id,
-        text: post.text,
+        text: message.text,
         attachments,
-        format: '',
+        format: message.format,
       },
       config.botToken,
       config.messagesUrl

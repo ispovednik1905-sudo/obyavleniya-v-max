@@ -179,8 +179,8 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   assert.equal(sentPost.max_message_id, 'mid.test.1');
   assert.equal(sentPost.pinned, true);
   const firstPublishCall = fakeMax.calls.find((call) => call.method === 'POST' && call.path === '/messages');
-  assert.equal(firstPublishCall.body.text, 'А'.repeat(520));
-  assert.equal(firstPublishCall.body.format, undefined);
+  assert.equal(firstPublishCall.body.text, `📌 <b>Generated title</b>\n\n${'А'.repeat(520)}`);
+  assert.equal(firstPublishCall.body.format, 'html');
   assert.ok(firstPublishCall.query.includes('chat_id=-999000222'));
   assert.ok(fakeMax.calls.some((call) => call.method === 'POST' && call.path === '/uploads'));
   const pinCall = fakeMax.calls.find((call) => call.method === 'PUT' && call.path.endsWith('/pin'));
@@ -226,6 +226,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
     .filter((call) => call.method === 'POST' && call.path === '/messages')
     .at(-1);
   assert.equal(screenshotMessage.body.attachments.length, 1);
+  assert.match(screenshotMessage.body.text, /^📌 <b>Generated title<\/b>\n\n/);
 
   const usage = await pool.query('SELECT kind, COUNT(*)::int AS count FROM content_usage WHERE channel_id = $1 GROUP BY kind', [
     channelId,
