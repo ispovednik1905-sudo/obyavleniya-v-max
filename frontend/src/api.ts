@@ -7,6 +7,10 @@ import {
   writeDemoListings,
 } from './demo';
 import type {
+  AdChannel,
+  AdPublication,
+  AdSchedule,
+  AdTemplate,
   AdminAction,
   AdminCategory,
   AdminMe,
@@ -518,6 +522,138 @@ export async function fetchContentPostMedia(token: string | null, postId: number
     throw new ApiError(body?.code || 'server.error', body?.message || `HTTP ${response.status}`);
   }
   return response.blob();
+}
+
+export async function getAdChannels(
+  token: string | null,
+  refresh = false
+): Promise<{ channels: AdChannel[] }> {
+  return adminRequest(token, `/admin/ads/channels${refresh ? '?refresh=1' : ''}`);
+}
+
+export async function getAdTemplates(token: string | null): Promise<{ templates: AdTemplate[] }> {
+  return adminRequest(token, '/admin/ads/templates');
+}
+
+export async function createAdTemplate(
+  token: string | null,
+  body: { name?: string; text: string; linksText?: string; legalText?: string }
+): Promise<{ template: AdTemplate }> {
+  return adminRequest(token, '/admin/ads/templates', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateAdTemplate(
+  token: string | null,
+  id: number,
+  patch: { name?: string; text?: string; linksText?: string; legalText?: string }
+): Promise<{ template: AdTemplate }> {
+  return adminRequest(token, `/admin/ads/templates/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAdTemplate(token: string | null, id: number): Promise<{ ok: boolean }> {
+  return adminRequest(token, `/admin/ads/templates/${id}`, { method: 'DELETE' });
+}
+
+export async function uploadAdTemplateMedia(
+  token: string | null,
+  id: number,
+  file: File
+): Promise<{ template: AdTemplate }> {
+  const form = new FormData();
+  form.append('file', file);
+  return adminRequest(token, `/admin/ads/templates/${id}/media`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function deleteAdTemplateMedia(
+  token: string | null,
+  id: number,
+  index: number
+): Promise<{ template: AdTemplate }> {
+  return adminRequest(token, `/admin/ads/templates/${id}/media/${index}`, { method: 'DELETE' });
+}
+
+export async function fetchAdTemplateMedia(
+  token: string | null,
+  id: number,
+  index: number
+): Promise<Blob> {
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : initDataHeaders();
+  let response: Response;
+  try {
+    response = await fetch(`${API}/admin/ads/templates/${id}/media/${index}`, { headers });
+  } catch (cause) {
+    if (isAbortError(cause)) throw cause;
+    throw new ApiError('network', 'Network request failed');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.code || 'server.error', body?.message || `HTTP ${response.status}`);
+  }
+  return response.blob();
+}
+
+export async function getAdSchedules(
+  token: string | null
+): Promise<{ schedules: AdSchedule[]; publications: AdPublication[] }> {
+  return adminRequest(token, '/admin/ads/schedules');
+}
+
+export async function createAdSchedule(
+  token: string | null,
+  body: {
+    templateId: number;
+    name?: string;
+    maxChatIds: string[];
+    timezone?: string;
+    scheduleType: 'once' | 'recurring';
+    publishAtLocal?: string;
+    recurrence?: {
+      frequency: 'daily' | 'weekly' | 'monthly';
+      time: string;
+      days?: number[];
+      dayOfMonth?: number;
+    };
+    pinDurationMinutes?: number;
+    enabled?: boolean;
+  }
+): Promise<{ schedule: AdSchedule }> {
+  return adminRequest(token, '/admin/ads/schedules', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateAdSchedule(
+  token: string | null,
+  id: number,
+  patch: Record<string, unknown>
+): Promise<{ schedule: AdSchedule }> {
+  return adminRequest(token, `/admin/ads/schedules/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAdSchedule(token: string | null, id: number): Promise<{ ok: boolean }> {
+  return adminRequest(token, `/admin/ads/schedules/${id}`, { method: 'DELETE' });
+}
+
+export async function runAdSchedule(
+  token: string | null,
+  id: number
+): Promise<{ ok: boolean; results: { chatId: string; ok: boolean; error?: string; mid?: string }[] }> {
+  return adminRequest(token, `/admin/ads/schedules/${id}/run`, { method: 'POST' });
 }
 
 export type {

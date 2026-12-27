@@ -37,6 +37,7 @@ import {
   runContentRegenerateImage,
 } from './content/service.js';
 import { recurringTick } from './recurring.js';
+import { adTick } from './content/ads.js';
 
 async function recordSyncLog(pool, entry) {
   await pool.query(
@@ -1057,5 +1058,6 @@ export function createJobHandlers(ctx) {
       }),
     [JOB_NAMES.contentTick]: () => contentTick(ctx),
     [JOB_NAMES.recurringTick]: () => recurringTick(ctx),
+    [JOB_NAMES.adTick]: () => adTick(ctx),
   };
 }
