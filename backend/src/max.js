@@ -350,8 +350,8 @@ export async function uploadVideo(buffer, filename, mimeType, token, uploadUrl, 
   };
   try {
     const prepared = await prepare();
-    let uploadedToken = prepared.token || null;
-    if (!uploadedToken) {
+    let uploadedToken = null;
+    {
       const total = buffer.length;
       const chunkSize = 8 * 1024 * 1024;
       let offset = 0;
@@ -383,6 +383,7 @@ export async function uploadVideo(buffer, filename, mimeType, token, uploadUrl, 
         offset = end + 1;
       }
     }
+    uploadedToken = uploadedToken || prepared.token || null;
     if (!uploadedToken) throw new Error('MAX resumable video upload returned no token');
     return uploadedToken;
   } catch {
