@@ -105,7 +105,7 @@ function extractVideoUrls(html, baseUrl) {
   return found.slice(0, 20);
 }
 
-async function fetchPage(url, timeoutMs = 20_000) {
+async function fetchPage(url, timeoutMs = 12_000) {
   const response = await fetchWithRetry(
     url,
     { headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,video/*,*/*' }, timeoutMs },
@@ -158,12 +158,12 @@ async function plusvibeSearchPages(ctx, queries, settings) {
         if (!item?.url || seen.has(item.url)) continue;
         seen.add(item.url);
         results.push({ url: item.url, title: item.title || '', snippet: item.snippet || '' });
-        if (results.length >= settings.searchResults * 2) break;
+        if (results.length >= settings.searchResults) break;
       }
     } catch {
       // try next query
     }
-    if (results.length >= settings.searchResults * 2) break;
+    if (results.length >= settings.searchResults) break;
   }
   return results;
 }
@@ -183,9 +183,9 @@ async function searchPages(ctx, queries, settings) {
       if (seen.has(item.url)) continue;
       seen.add(item.url);
       results.push(item);
-      if (results.length >= settings.searchResults * 2) break;
+      if (results.length >= settings.searchResults) break;
     }
-    if (results.length >= settings.searchResults * 2) break;
+    if (results.length >= settings.searchResults) break;
   }
   if (!results.length) return plusvibeSearchPages(ctx, queriesToRun, settings);
   return results;
@@ -398,7 +398,7 @@ export async function findVideoForPost(ctx, { channel, post, generated }) {
   if (settings.searchMode === 'sites' && !settings.sites.length) {
     return { fallback: true, reason: 'video_no_sites' };
   }
-  const queries = buildVideoQueries({ title: generated?.title || post?.title, topic: post?.topic });
+  const queries = buildVideoQueries({ title: generated?.title || post?.title, topic: post?.topic }).slice(0, 2);
   if (!queries.length) return { fallback: true, reason: 'video_no_query' };
   const pages = await searchPages(ctx, queries, settings);
   let attempts = 0;
