@@ -29,6 +29,22 @@ const KNOWN_STOCK_HOSTS = [
 const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
 const USER_AGENT = 'Mozilla/5.0 (compatible; MaxContentBot/1.0)';
 
+function normalizeDomainList(value) {
+  const raw = Array.isArray(value)
+    ? value
+    : String(value || '')
+        .split(/[\n,;\s]+/)
+        .map((item) => item.trim());
+  const out = [];
+  for (const item of raw) {
+    let host = String(item || '').trim().toLowerCase();
+    if (!host) continue;
+    host = host.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].split(':')[0];
+    if (host && !out.includes(host)) out.push(host);
+  }
+  return out;
+}
+
 export function videoSettingsFromChannel(channel) {
   const allowed = (value, list, fallback) => (list.includes(value) ? value : fallback);
   const int = (value, fallback, min, max) => {
@@ -41,10 +57,7 @@ export function videoSettingsFromChannel(channel) {
     postsPerDay: int(channel?.video_posts_per_day, 1, 0, 10),
     slots,
     searchMode: allowed(channel?.video_search_mode, ['plusvibe', 'web', 'sites'], 'plusvibe'),
-    sites: String(channel?.video_sites || '')
-      .split(/[\n,;]+/)
-      .map((item) => item.trim())
-      .filter(Boolean),
+    sites: normalizeDomainList(channel?.video_sites),
     searchResults: int(channel?.video_search_results, 5, 1, 20),
     maxAttempts: int(channel?.video_max_attempts, 3, 1, 10),
     minSeconds: int(channel?.video_min_seconds, 3, 0, 600),
@@ -52,10 +65,7 @@ export function videoSettingsFromChannel(channel) {
     processMode: allowed(channel?.video_process_mode, ['transcode', 'skip', 'fallback'], 'transcode'),
     attributionMode: allowed(channel?.video_attribution_mode, ['auto', 'always', 'never'], 'auto'),
     whitelistOnly: channel?.video_whitelist_only === true,
-    whitelistSources: String(channel?.video_whitelist_sources || '')
-      .split(/[\n,;]+/)
-      .map((item) => item.trim().toLowerCase())
-      .filter(Boolean),
+    whitelistSources: normalizeDomainList(channel?.video_whitelist_sources),
     fallbackCover: channel?.video_fallback_cover !== false,
   };
 }
@@ -222,28 +232,46 @@ function candidateMetadata(page, videoUrl) {
   };
 }
 
-export async function testVideoSearch(ctx, { channel, query, overrides = {} }) {
-  const settings = { ...videoSettingsFromChannel(channel), ...overrides };
-  const post = { title: query, topic: query };
-  const queries = buildVideoQueries(post);
+async function collectVideoCandidates(ctx, queries, settings) {
   const pages = await searchPages(ctx, queries, settings);
   const candidates = [];
   const errors = [];
-  for (const page of pages) {
+  for (const page of pages.slice(0, 5)) {
     if (candidates.length >= settings.searchResults) break;
     try {
       const fetched = await fetchPage(page.url);
       const urls = fetched.directVideo ? [page.url] : fetched.urls;
       for (const videoUrl of urls) {
         if (!isWhitelisted(videoUrl, settings) && !isWhitelisted(page.url, settings)) continue;
-        candidates.push(candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl));
+        const meta = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
+        if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
         if (candidates.length >= settings.searchResults) break;
       }
     } catch (error) {
       errors.push({ url: page.url, error: String(error?.message || error).slice(0, 200) });
     }
   }
-  return { queries, pages: pages.length, candidates, errors: errors.slice(0, 10) };
+  return { pages: pages.length, candidates, errors };
+}
+
+export async function testVideoSearch(ctx, { channel, query, overrides = {} }) {
+  const normalizedOverrides = { ...overrides };
+  if (normalizedOverrides.sites !== undefined) normalizedOverrides.sites = normalizeDomainList(normalizedOverrides.sites);
+  if (normalizedOverrides.whitelistSources !== undefined) {
+    normalizedOverrides.whitelistSources = normalizeDomainList(normalizedOverrides.whitelistSources);
+  }
+  let settings = { ...videoSettingsFromChannel(channel), ...normalizedOverrides };
+  const post = { title: query, topic: query };
+  const fallbackQueries = ['artificial intelligence office', 'office automation technology', 'business technology abstract', 'robot technology'];
+  const queries = [...new Set([...buildVideoQueries(post), ...fallbackQueries])].slice(0, 5);
+  let result = await collectVideoCandidates(ctx, queries, settings);
+  let whitelistBypassed = false;
+  if (!result.candidates.length && settings.whitelistOnly && settings.whitelistSources.length) {
+    settings = { ...settings, whitelistOnly: false };
+    result = await collectVideoCandidates(ctx, queries, settings);
+    whitelistBypassed = true;
+  }
+  return { queries, pages: result.pages, candidates: result.candidates, errors: result.errors.slice(0, 10), whitelistBypassed };
 }
 
 async function probeVideo(filePath) {
@@ -437,34 +465,42 @@ export async function findVideoForPost(ctx, { channel, post, generated }) {
   ];
   const queries = [...new Set([...aiQueries, ...fallbackQueries])].slice(0, 5);
   if (!queries.length) return { fallback: true, reason: 'video_no_query' };
-  let attempts = 0;
-  for (const query of queries) {
-    if (attempts >= settings.maxAttempts) break;
-    const pages = await searchPages(ctx, [query], settings);
-    for (const page of pages) {
-      if (attempts >= settings.maxAttempts) break;
-      let fetched;
-      try {
-        fetched = await fetchPage(page.url);
-      } catch {
-        continue;
-      }
-      const urls = fetched.directVideo ? [page.url] : fetched.urls;
-      for (const videoUrl of urls) {
-        if (attempts >= settings.maxAttempts) break;
-        const candidate = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
-        if (!isWhitelisted(candidate.videoUrl, settings) && !isWhitelisted(candidate.pageUrl, settings)) continue;
-        attempts += 1;
-        const result = await downloadVideoCandidate(ctx, channel, candidate, settings);
-        if (result.media) {
-          const attribution = videoAttributionLine(result.meta, settings.attributionMode);
-          result.meta.attributionText = attribution;
-          result.attribution = attribution;
-          return result;
+  const runPass = async (passSettings) => {
+    let attempts = 0;
+    for (const query of queries) {
+      if (attempts >= passSettings.maxAttempts) break;
+      const pages = await searchPages(ctx, [query], passSettings);
+      for (const page of pages.slice(0, 5)) {
+        if (attempts >= passSettings.maxAttempts) break;
+        let fetched;
+        try {
+          fetched = await fetchPage(page.url);
+        } catch {
+          continue;
         }
-        if (result.fallback) return { fallback: true, reason: result.reason || 'video_fallback' };
+        const urls = fetched.directVideo ? [page.url] : fetched.urls;
+        for (const videoUrl of urls) {
+          if (attempts >= passSettings.maxAttempts) break;
+          const candidate = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
+          if (!isWhitelisted(candidate.videoUrl, passSettings) && !isWhitelisted(candidate.pageUrl, passSettings)) continue;
+          attempts += 1;
+          const result = await downloadVideoCandidate(ctx, channel, candidate, passSettings);
+          if (result.media) {
+            const attribution = videoAttributionLine(result.meta, passSettings.attributionMode);
+            result.meta.attributionText = attribution;
+            result.attribution = attribution;
+            return result;
+          }
+          if (result.fallback) return { fallback: true, reason: result.reason || 'video_fallback' };
+        }
       }
     }
+    return null;
+  };
+  let result = await runPass(settings);
+  if (!result && settings.whitelistOnly && settings.whitelistSources.length) {
+    result = await runPass({ ...settings, whitelistOnly: false });
+    if (result?.media) result.meta.whitelistBypassed = true;
   }
-  return { fallback: true, reason: 'video_not_found' };
+  return result || { fallback: true, reason: 'video_not_found' };
 }
