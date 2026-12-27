@@ -533,7 +533,9 @@ export function registerContentRoutes(app, ctx) {
     const postId = Number(request.params.id);
     const post = await loadPost(pool, postId);
     if (!post) throw appErrors.contentPostNotFound();
-    if (post.ctype !== 'post') {
+    const canGenerateImage =
+      post.ctype === 'post' || (post.ctype === 'screenshot' && !post.media_path);
+    if (!canGenerateImage) {
       return reply.code(409).send({ code: 'content.image_not_supported', message: 'Image regenerate is only for post type' });
     }
     if (post.status === 'generating' || post.status === 'sending') throw appErrors.contentPostBusy();
