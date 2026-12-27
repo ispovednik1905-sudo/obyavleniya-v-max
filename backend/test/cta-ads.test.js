@@ -22,6 +22,10 @@ import { autoFormatContentText } from '../src/content/script.js';
 test('poll CTA helpers validate AI output and append options to the final question', () => {
   const text = `Первый абзац поста.\n\nА вы бы купили облигации под 18%?`;
   assert.equal(extractFinalQuestion(text), 'А вы бы купили облигации под 18%?');
+  assert.equal(
+    extractFinalQuestion('Итог.\n\nЧто оказалось рабочим, а что — демо? Напишите в комментариях.'),
+    'Что оказалось рабочим, а что — демо?'
+  );
   assert.equal(hasPollCta(text), false);
   const poll = normalizePollCta({
     options: [
