@@ -834,7 +834,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
             >
               {t('content.post.regenerate')}
             </button>
-            {detail.ctype === 'post' ? (
+            {detail.ctype === 'post' || (detail.ctype === 'screenshot' && !detail.hasMedia) ? (
               <button
                 type="button"
                 className="secondary-button"

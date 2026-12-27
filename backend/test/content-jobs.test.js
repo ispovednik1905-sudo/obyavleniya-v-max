@@ -210,20 +210,22 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   assert.equal(imageReposted.pinned, true);
   assert.ok(Number(imageReposted.version) >= 2);
 
+  const imageBeforeScreenshot = imageCalls.length;
   const screenshotGenerated = await runContentGenerate(ctx, { postId: Number(third.id) });
   assert.equal(screenshotGenerated.ok, true);
+  assert.equal(imageCalls.length, imageBeforeScreenshot + 1);
   const screenshotReady = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [third.id])).rows[0];
   assert.equal(screenshotReady.status, 'ready');
-  assert.equal(screenshotReady.media_path, null);
+  assert.ok(screenshotReady.media_path);
   const uploadsBefore = fakeMax.calls.filter((call) => call.path === '/uploads').length;
   const screenshotPublished = await publishPostNow(ctx, Number(third.id));
   assert.equal(screenshotPublished.ok, true);
   const uploadsAfter = fakeMax.calls.filter((call) => call.path === '/uploads').length;
-  assert.equal(uploadsAfter, uploadsBefore);
+  assert.equal(uploadsAfter, uploadsBefore + 1);
   const screenshotMessage = fakeMax.calls
     .filter((call) => call.method === 'POST' && call.path === '/messages')
     .at(-1);
-  assert.deepEqual(screenshotMessage.body.attachments, []);
+  assert.equal(screenshotMessage.body.attachments.length, 1);
 
   const usage = await pool.query('SELECT kind, COUNT(*)::int AS count FROM content_usage WHERE channel_id = $1 GROUP BY kind', [
     channelId,
