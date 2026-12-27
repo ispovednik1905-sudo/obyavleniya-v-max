@@ -4,8 +4,9 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
-import { uploadImage, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from '../max.js';
+import { uploadImage, uploadVideo, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from '../max.js';
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
+import { appendVideoAttribution, findVideoForPost, videoSettingsFromChannel } from './video.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
 import {
   autoFormatContentText,
@@ -139,7 +140,11 @@ export async function loadPostWithChannel(pool, postId) {
             c.audience_profile, c.web_analysis_enabled, c.vision_model,
             c.search_query_template, c.art_director_system_prompt, c.art_director_user_template,
             c.image_prompt_suffix, c.image_text_template, c.image_no_text_template,
-            c.vision_check_prompt, c.image_correction_template, c.palette_correction_prompt
+            c.vision_check_prompt, c.image_correction_template, c.palette_correction_prompt,
+            c.video_posts_per_day, c.video_slots, c.video_search_mode, c.video_sites,
+            c.video_search_results, c.video_max_attempts, c.video_min_seconds, c.video_max_seconds,
+            c.video_process_mode, c.video_attribution_mode, c.video_whitelist_only,
+            c.video_whitelist_sources, c.video_fallback_cover
      FROM content_posts p
      JOIN content_channels c ON c.id = p.channel_id
      WHERE p.id = $1`,
@@ -176,6 +181,7 @@ async function saveGeneratedPost(db, post, generated, media, version) {
      SET title = $2, text = $3, media_path = $4, media_mime = $5,
          media_width = $6, media_height = $7, version = $8, status = 'ready',
          image_prompt = $9, image_text = $10, image_meta = $11::jsonb,
+         video_meta = $12::jsonb,
          error = NULL, retry_at = NULL, generation_attempts = 0,
          generated_at = NOW(), updated_at = NOW()
      WHERE id = $1`,
@@ -191,6 +197,7 @@ async function saveGeneratedPost(db, post, generated, media, version) {
       generated.imagePrompt || '',
       generated.imageText || '',
       JSON.stringify(generated.imageMeta || {}),
+      JSON.stringify(generated.videoMeta || {}),
     ]
   );
   const saved = await db.query('SELECT * FROM content_posts WHERE id = $1', [post.id]);
@@ -247,6 +254,57 @@ async function generateTopicsForSlots(ctx, { channel, month, count, firstIsManif
   return { topics: topics.slice(0, count), usages };
 }
 
+function localSlotParts(date, timeZone) {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timeZone || 'Asia/Krasnoyarsk',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const parts = {};
+  for (const part of formatter.formatToParts(new Date(date))) {
+    if (part.type !== 'literal') parts[part.type] = part.value;
+  }
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  return { dateKey: `${parts.year}-${parts.month}-${parts.day}`, time: `${hour}:${parts.minute}` };
+}
+
+function computeVideoSlotIndexes(channel, slots) {
+  const settings = videoSettingsFromChannel(channel);
+  const result = new Set();
+  if (settings.postsPerDay <= 0) return result;
+  const groups = new Map();
+  slots.forEach((slot, index) => {
+    const parts = localSlotParts(slot.publishAt, channel.timezone);
+    const list = groups.get(parts.dateKey) || [];
+    list.push({ index, time: parts.time });
+    groups.set(parts.dateKey, list);
+  });
+  for (const group of groups.values()) {
+    const candidates = group.filter((item) => item.index > 0);
+    if (!candidates.length) continue;
+    let targets = settings.slots.length
+      ? candidates.filter((item) => settings.slots.includes(item.time))
+      : [];
+    if (!targets.length) {
+      targets = [];
+      const count = Math.min(settings.postsPerDay, candidates.length);
+      for (let k = 1; k <= count; k += 1) {
+        const position = Math.min(candidates.length - 1, Math.floor((k * candidates.length) / (count + 1)));
+        const candidate = candidates[position];
+        if (candidate && !targets.includes(candidate)) targets.push(candidate);
+      }
+    } else {
+      targets = targets.slice(0, settings.postsPerDay);
+    }
+    for (const target of targets) result.add(target.index);
+  }
+  return result;
+}
+
 export async function runContentPlan(ctx, { channelId, month }) {
   const { pool } = ctx;
   const channel = await loadChannel(pool, channelId);
@@ -292,6 +350,7 @@ export async function runContentPlan(ctx, { channelId, month }) {
     count: slots.length,
     firstIsManifest: true,
   });
+  const videoIndexes = computeVideoSlotIndexes(channel, slots);
   const db = await pool.connect();
   let created = 0;
   try {
@@ -312,7 +371,7 @@ export async function runContentPlan(ctx, { channelId, month }) {
           month,
           slots[index].publishAt,
           topic.topic,
-          isManifest ? 'post' : normalizeCtype(topic.ctype),
+          isManifest ? 'post' : videoIndexes.has(index) ? 'video' : normalizeCtype(topic.ctype),
           isManifest,
         ]
       );
@@ -819,14 +878,24 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
       }
       const buffer = await fs.readFile(post.media_path);
       const filename = path.basename(post.media_path);
-      const token = await uploadImage(
-        buffer,
-        filename,
-        post.media_mime || 'image/jpeg',
-        config.botToken,
-        config.uploadUrl
-      );
-      attachments.push({ type: 'image', payload: { token } });
+      const isVideo = String(post.media_mime || '').startsWith('video/');
+      const token = isVideo
+        ? await uploadVideo(
+            buffer,
+            filename,
+            post.media_mime || 'video/mp4',
+            config.botToken,
+            config.uploadUrl,
+            { timeoutMs: 300_000 }
+          )
+        : await uploadImage(
+            buffer,
+            filename,
+            post.media_mime || 'image/jpeg',
+            config.botToken,
+            config.uploadUrl
+          );
+      attachments.push({ type: isVideo ? 'video' : 'image', payload: { token } });
     }
     const message = formatContentPostMessage(post);
     const published = await publishMaxMessage(
@@ -1019,14 +1088,45 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
     }
     const check = scriptCheck(generated.text, post.stop_phrases);
     if (!check.ok) throw new PlusVibeError('content.script_failed', 422, check.reason);
-    const media = await generateMediaForPost(ctx, {
-      channel: post,
-      post,
-      generated,
-    });
-    if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
-    if (media?.imageText !== undefined) generated.imageText = media.imageText;
-    if (media?.imageMeta) generated.imageMeta = media.imageMeta;
+    let media;
+    if (post.ctype === 'video') {
+      let videoResult = null;
+      try {
+        videoResult = await findVideoForPost(ctx, { channel: post, post, generated });
+      } catch (error) {
+        videoResult = { fallback: true, reason: String(error?.message || error).slice(0, 200) };
+      }
+      if (videoResult?.media) {
+        media = videoResult.media;
+        generated.videoMeta = videoResult.meta || {};
+        if (videoResult.attribution) {
+          generated.text = appendVideoAttribution(generated.text, videoResult.attribution);
+        }
+      } else {
+        generated.videoMeta = {
+          fallback: true,
+          reason: videoResult?.reason || 'video_not_found',
+          searchedAt: new Date().toISOString(),
+        };
+        media = await generateMediaForPost(ctx, {
+          channel: post,
+          post: { ...post, ctype: 'post' },
+          generated,
+        });
+        if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
+        if (media?.imageText !== undefined) generated.imageText = media.imageText;
+        if (media?.imageMeta) generated.imageMeta = media.imageMeta;
+      }
+    } else {
+      media = await generateMediaForPost(ctx, {
+        channel: post,
+        post,
+        generated,
+      });
+      if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
+      if (media?.imageText !== undefined) generated.imageText = media.imageText;
+      if (media?.imageMeta) generated.imageMeta = media.imageMeta;
+    }
     const db = await pool.connect();
     let saved;
     try {

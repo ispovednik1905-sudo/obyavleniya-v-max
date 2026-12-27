@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  appendVideoAttribution,
+  buildVideoQueries,
+  videoAttributionLine,
+  videoSettingsFromChannel,
+} from '../src/content/video.js';
+
+test('video settings normalize defaults and overrides', () => {
+  const defaults = videoSettingsFromChannel({});
+  assert.equal(defaults.postsPerDay, 1);
+  assert.equal(defaults.searchMode, 'plusvibe');
+  assert.equal(defaults.processMode, 'transcode');
+  assert.equal(defaults.attributionMode, 'auto');
+  assert.equal(defaults.fallbackCover, true);
+  const custom = videoSettingsFromChannel({
+    video_posts_per_day: 20,
+    video_slots: ['12:00', '17:20'],
+    video_search_mode: 'sites',
+    video_sites: 'pexels.com, pixabay.com',
+    video_search_results: 9,
+    video_max_attempts: 4,
+    video_min_seconds: 5,
+    video_max_seconds: 45,
+    video_process_mode: 'fallback',
+    video_attribution_mode: 'always',
+    video_whitelist_only: true,
+    video_whitelist_sources: 'pexels.com\npixabay.com',
+    video_fallback_cover: false,
+  });
+  assert.equal(custom.postsPerDay, 10);
+  assert.deepEqual(custom.slots, ['12:00', '17:20']);
+  assert.equal(custom.searchMode, 'sites');
+  assert.deepEqual(custom.sites, ['pexels.com', 'pixabay.com']);
+  assert.equal(custom.processMode, 'fallback');
+  assert.equal(custom.attributionMode, 'always');
+  assert.deepEqual(custom.whitelistSources, ['pexels.com', 'pixabay.com']);
+  assert.equal(custom.fallbackCover, false);
+});
+
+test('video queries and attribution helpers', () => {
+  const queries = buildVideoQueries({ title: 'RAG в проде', topic: 'RAG-пайплайн' });
+  assert.ok(queries.length >= 2);
+  assert.match(queries[0], /RAG в проде/);
+  const meta = { sourceAuthor: 'Pexels', sourceSite: 'pexels.com', attributionRequired: false, fallback: false };
+  assert.equal(videoAttributionLine(meta, 'never'), '');
+  assert.equal(videoAttributionLine(meta, 'auto'), '');
+  assert.equal(videoAttributionLine(meta, 'always'), 'Видео: Pexels');
+  assert.equal(videoAttributionLine({ ...meta, attributionRequired: true }, 'auto'), 'Видео: Pexels');
+  assert.equal(videoAttributionLine({ fallback: true }, 'always'), '');
+  const text = appendVideoAttribution('Текст поста', 'Видео: Pexels');
+  assert.equal(text, 'Текст поста\n\nВидео: Pexels');
+  assert.equal(appendVideoAttribution(text, 'Видео: Pexels'), text);
+});

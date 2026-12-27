@@ -14,6 +14,7 @@ import {
   publishContentPost,
   regenerateContentImage,
   regenerateContentPost,
+  testContentVideoSearch,
   updateContentChannel,
   updateContentPost,
   uploadContentScreenshot,
@@ -73,6 +74,19 @@ type SettingsForm = {
   retryDelays: string;
   maxAttempts: string;
   staleAfterMinutes: string;
+  videoPostsPerDay: string;
+  videoSlotsText: string;
+  videoSearchMode: string;
+  videoSites: string;
+  videoSearchResults: string;
+  videoMaxAttempts: string;
+  videoMinSeconds: string;
+  videoMaxSeconds: string;
+  videoProcessMode: string;
+  videoAttributionMode: string;
+  videoWhitelistOnly: boolean;
+  videoWhitelistSources: string;
+  videoFallbackCover: boolean;
 };
 
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -133,6 +147,19 @@ function channelToForm(channel: ContentChannel): SettingsForm {
     retryDelays: channel.retryDelays,
     maxAttempts: String(channel.maxAttempts),
     staleAfterMinutes: String(channel.staleAfterMinutes),
+    videoPostsPerDay: String(channel.videoPostsPerDay ?? 1),
+    videoSlotsText: (channel.videoSlots || []).join(', '),
+    videoSearchMode: channel.videoSearchMode || 'plusvibe',
+    videoSites: channel.videoSites || '',
+    videoSearchResults: String(channel.videoSearchResults ?? 5),
+    videoMaxAttempts: String(channel.videoMaxAttempts ?? 3),
+    videoMinSeconds: String(channel.videoMinSeconds ?? 3),
+    videoMaxSeconds: String(channel.videoMaxSeconds ?? 60),
+    videoProcessMode: channel.videoProcessMode || 'transcode',
+    videoAttributionMode: channel.videoAttributionMode || 'auto',
+    videoWhitelistOnly: Boolean(channel.videoWhitelistOnly),
+    videoWhitelistSources: channel.videoWhitelistSources || '',
+    videoFallbackCover: channel.videoFallbackCover !== false,
   };
 }
 
@@ -187,6 +214,22 @@ function formToPatch(form: SettingsForm) {
     retryDelays: form.retryDelays.trim(),
     maxAttempts: Number(form.maxAttempts),
     staleAfterMinutes: Number(form.staleAfterMinutes),
+    videoPostsPerDay: Number(form.videoPostsPerDay),
+    videoSlots: form.videoSlotsText
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+    videoSearchMode: form.videoSearchMode,
+    videoSites: form.videoSites,
+    videoSearchResults: Number(form.videoSearchResults),
+    videoMaxAttempts: Number(form.videoMaxAttempts),
+    videoMinSeconds: Number(form.videoMinSeconds),
+    videoMaxSeconds: Number(form.videoMaxSeconds),
+    videoProcessMode: form.videoProcessMode,
+    videoAttributionMode: form.videoAttributionMode,
+    videoWhitelistOnly: form.videoWhitelistOnly,
+    videoWhitelistSources: form.videoWhitelistSources,
+    videoFallbackCover: form.videoFallbackCover,
   };
 }
 
@@ -238,6 +281,21 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const [detail, setDetail] = useState<ContentPostDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [videoTestQuery, setVideoTestQuery] = useState('');
+  const [videoTestBusy, setVideoTestBusy] = useState(false);
+  const [videoTestResult, setVideoTestResult] = useState<{
+    queries: string[];
+    candidates: {
+      pageUrl: string;
+      videoUrl: string;
+      site: string;
+      author: string;
+      title: string;
+      attributionRequired: boolean;
+      license: string;
+    }[];
+    errors: { url: string; error: string }[];
+  } | null>(null);
   const [formTopic, setFormTopic] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formText, setFormText] = useState('');
@@ -895,7 +953,11 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
           <div className="content-media">
             <strong>{t('content.post.media')}</strong>
             {mediaUrl ? (
-              <img src={mediaUrl} alt={detail.topic} />
+              String(detail.mediaMime || '').startsWith('video/') ? (
+                <video src={mediaUrl} controls muted playsInline />
+              ) : (
+                <img src={mediaUrl} alt={detail.topic} />
+              )
             ) : (
               <p className="muted">{t('content.post.noMedia')}</p>
             )}
@@ -1157,6 +1219,188 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
               />
             </label>
           </div>
+
+          <h3>{t('content.settings.video')}</h3>
+          <div className="content-grid">
+            <label>
+              {t('content.settings.videoPostsPerDay')}
+              <input
+                type="number"
+                min={0}
+                max={10}
+                value={settingsForm.videoPostsPerDay}
+                onChange={(event) => updateSettings('videoPostsPerDay', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoSlots')}
+              <input
+                value={settingsForm.videoSlotsText}
+                onChange={(event) => updateSettings('videoSlotsText', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoSearchMode')}
+              <select
+                value={settingsForm.videoSearchMode}
+                onChange={(event) => updateSettings('videoSearchMode', event.target.value)}
+              >
+                <option value="plusvibe">PlusVibe Web Search</option>
+                <option value="web">DuckDuckGo / веб-поиск</option>
+                <option value="sites">Фиксированные сайты</option>
+              </select>
+            </label>
+            <label>
+              {t('content.settings.videoSites')}
+              <textarea
+                rows={2}
+                value={settingsForm.videoSites}
+                onChange={(event) => updateSettings('videoSites', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoResults')}
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={settingsForm.videoSearchResults}
+                onChange={(event) => updateSettings('videoSearchResults', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoAttempts')}
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={settingsForm.videoMaxAttempts}
+                onChange={(event) => updateSettings('videoMaxAttempts', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoMinSeconds')}
+              <input
+                type="number"
+                min={0}
+                value={settingsForm.videoMinSeconds}
+                onChange={(event) => updateSettings('videoMinSeconds', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoMaxSeconds')}
+              <input
+                type="number"
+                min={3}
+                value={settingsForm.videoMaxSeconds}
+                onChange={(event) => updateSettings('videoMaxSeconds', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoProcessMode')}
+              <select
+                value={settingsForm.videoProcessMode}
+                onChange={(event) => updateSettings('videoProcessMode', event.target.value)}
+              >
+                <option value="transcode">{t('content.settings.videoProcess.transcode')}</option>
+                <option value="fallback">{t('content.settings.videoProcess.fallback')}</option>
+                <option value="skip">{t('content.settings.videoProcess.skip')}</option>
+              </select>
+            </label>
+            <label>
+              {t('content.settings.videoAttributionMode')}
+              <select
+                value={settingsForm.videoAttributionMode}
+                onChange={(event) => updateSettings('videoAttributionMode', event.target.value)}
+              >
+                <option value="auto">{t('content.settings.videoAttribution.auto')}</option>
+                <option value="always">{t('content.settings.videoAttribution.always')}</option>
+                <option value="never">{t('content.settings.videoAttribution.never')}</option>
+              </select>
+            </label>
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.videoWhitelistOnly}
+                onChange={(event) => updateSettings('videoWhitelistOnly', event.target.checked)}
+              />
+              {t('content.settings.videoWhitelistOnly')}
+            </label>
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.videoFallbackCover}
+                onChange={(event) => updateSettings('videoFallbackCover', event.target.checked)}
+              />
+              {t('content.settings.videoFallbackCover')}
+            </label>
+            <label>
+              {t('content.settings.videoWhitelistSources')}
+              <textarea
+                rows={3}
+                value={settingsForm.videoWhitelistSources}
+                onChange={(event) => updateSettings('videoWhitelistSources', event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="content-plan-row">
+            <label>
+              {t('content.settings.videoTestQuery')}
+              <input
+                value={videoTestQuery}
+                onChange={(event) => setVideoTestQuery(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={videoTestBusy || !videoTestQuery.trim()}
+              onClick={async () => {
+                if (!activeChannel) return;
+                setVideoTestBusy(true);
+                try {
+                  const result = await testContentVideoSearch(token, {
+                    channelId: activeChannel.id,
+                    query: videoTestQuery,
+                    mode: settingsForm.videoSearchMode as 'plusvibe' | 'web' | 'sites',
+                    sites: settingsForm.videoSites,
+                    whitelistOnly: settingsForm.videoWhitelistOnly,
+                    whitelistSources: settingsForm.videoWhitelistSources,
+                    results: Number(settingsForm.videoSearchResults) || 5,
+                  });
+                  setVideoTestResult(result);
+                } catch (cause) {
+                  toastError(localizeError(cause, 'errors.default'));
+                } finally {
+                  setVideoTestBusy(false);
+                }
+              }}
+            >
+              {videoTestBusy ? t('content.settings.videoTesting') : t('content.settings.videoTest')}
+            </button>
+          </div>
+          {videoTestResult ? (
+            <div className="content-card">
+              <small>{videoTestResult.queries.join(' · ')}</small>
+              {videoTestResult.candidates.length === 0 ? (
+                <p className="muted">{t('content.settings.videoTestEmpty')}</p>
+              ) : (
+                <ul className="ads-channels">
+                  {videoTestResult.candidates.map((candidate) => (
+                    <li key={candidate.videoUrl}>
+                      <a href={candidate.videoUrl} target="_blank" rel="noreferrer">
+                        {candidate.title || candidate.videoUrl.slice(0, 80)}
+                      </a>{' '}
+                      <small>
+                        {candidate.site} · {candidate.author} ·{' '}
+                        {candidate.attributionRequired ? t('content.settings.videoAttribution.always') : candidate.license}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
 
           <h3>{t('content.settings.audience')}</h3>
           <label>

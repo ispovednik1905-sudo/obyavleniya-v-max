@@ -20,6 +20,7 @@ import { isPathInside } from '../upload.js';
 import { isValidTimezone } from '../content/scheduling.js';
 import { normalizeSlots, publishRecurringNow } from '../recurring.js';
 import { refreshRecurringLink } from '../link-preview.js';
+import { testVideoSearch } from '../content/video.js';
 import {
   loadChannel,
   loadPost,
@@ -70,6 +71,19 @@ const CHANNEL_FIELD_MAP = {
   retryDelays: 'retry_delays',
   maxAttempts: 'max_attempts',
   staleAfterMinutes: 'stale_after_minutes',
+  videoPostsPerDay: 'video_posts_per_day',
+  videoSlots: 'video_slots',
+  videoSearchMode: 'video_search_mode',
+  videoSites: 'video_sites',
+  videoSearchResults: 'video_search_results',
+  videoMaxAttempts: 'video_max_attempts',
+  videoMinSeconds: 'video_min_seconds',
+  videoMaxSeconds: 'video_max_seconds',
+  videoProcessMode: 'video_process_mode',
+  videoAttributionMode: 'video_attribution_mode',
+  videoWhitelistOnly: 'video_whitelist_only',
+  videoWhitelistSources: 'video_whitelist_sources',
+  videoFallbackCover: 'video_fallback_cover',
 };
 
 function channelResponse(row) {
@@ -115,6 +129,19 @@ function channelResponse(row) {
     retryDelays: row.retry_delays || '60,300',
     maxAttempts: Number(row.max_attempts),
     staleAfterMinutes: Number(row.stale_after_minutes),
+    videoPostsPerDay: Number(row.video_posts_per_day ?? 1),
+    videoSlots: Array.isArray(row.video_slots) ? row.video_slots : [],
+    videoSearchMode: row.video_search_mode || 'plusvibe',
+    videoSites: row.video_sites || '',
+    videoSearchResults: Number(row.video_search_results ?? 5),
+    videoMaxAttempts: Number(row.video_max_attempts ?? 3),
+    videoMinSeconds: Number(row.video_min_seconds ?? 3),
+    videoMaxSeconds: Number(row.video_max_seconds ?? 60),
+    videoProcessMode: row.video_process_mode || 'transcode',
+    videoAttributionMode: row.video_attribution_mode || 'auto',
+    videoWhitelistOnly: Boolean(row.video_whitelist_only),
+    videoWhitelistSources: row.video_whitelist_sources || '',
+    videoFallbackCover: row.video_fallback_cover !== false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -144,6 +171,7 @@ function postListResponse(row) {
     retryAt: row.retry_at,
     maxMessageId: row.max_message_id || null,
     pinned: Boolean(row.pinned),
+    videoMeta: row.video_meta && typeof row.video_meta === 'object' ? row.video_meta : {},
     error: row.error || null,
     generatedAt: row.generated_at,
     sentAt: row.sent_at,
@@ -316,6 +344,19 @@ export function registerContentRoutes(app, ctx) {
     add('retry_delays', pick('retryDelays', base.retry_delays || '60,300'));
     add('max_attempts', pick('maxAttempts', base.max_attempts ?? 3));
     add('stale_after_minutes', pick('staleAfterMinutes', base.stale_after_minutes ?? 120));
+    add('video_posts_per_day', pick('videoPostsPerDay', base.video_posts_per_day ?? 1));
+    add('video_slots', pick('videoSlots', base.video_slots || []));
+    add('video_search_mode', pick('videoSearchMode', base.video_search_mode || 'plusvibe'));
+    add('video_sites', pick('videoSites', base.video_sites || ''));
+    add('video_search_results', pick('videoSearchResults', base.video_search_results ?? 5));
+    add('video_max_attempts', pick('videoMaxAttempts', base.video_max_attempts ?? 3));
+    add('video_min_seconds', pick('videoMinSeconds', base.video_min_seconds ?? 3));
+    add('video_max_seconds', pick('videoMaxSeconds', base.video_max_seconds ?? 60));
+    add('video_process_mode', pick('videoProcessMode', base.video_process_mode || 'transcode'));
+    add('video_attribution_mode', pick('videoAttributionMode', base.video_attribution_mode || 'auto'));
+    add('video_whitelist_only', pick('videoWhitelistOnly', base.video_whitelist_only ?? false));
+    add('video_whitelist_sources', pick('videoWhitelistSources', base.video_whitelist_sources || ''));
+    add('video_fallback_cover', pick('videoFallbackCover', base.video_fallback_cover ?? true));
     try {
       const placeholders = values.map((_, index) => `$${index + 1}`).join(', ');
       const result = await pool.query(
@@ -385,6 +426,39 @@ export function registerContentRoutes(app, ctx) {
     if (!result.rows.length) throw appErrors.contentChannelNotFound();
     await logAction(authInfo, 'content.channel.deleted', 'content_channel', channelId);
     return { ok: true };
+  });
+
+  app.post('/api/admin/content/video/test', async (request) => {
+    await admin(request);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const channelId = Number(body.channelId);
+    if (!Number.isInteger(channelId) || channelId <= 0) {
+      throw appErrors.validationField('channelId', 'channelId is required');
+    }
+    const channel = await loadChannel(pool, channelId);
+    if (!channel) throw appErrors.contentChannelNotFound();
+    const query = String(body.query || '').trim();
+    if (!query) throw appErrors.validationField('query', 'query is required');
+    const overrides = {};
+    if (body.mode) overrides.searchMode = String(body.mode);
+    if (body.sites !== undefined) {
+      overrides.sites = Array.isArray(body.sites)
+        ? body.sites.map(String)
+        : String(body.sites || '')
+            .split(/[\n,;]+/)
+            .map((item) => item.trim())
+            .filter(Boolean);
+    }
+    if (body.whitelistOnly !== undefined) overrides.whitelistOnly = Boolean(body.whitelistOnly);
+    if (body.whitelistSources !== undefined) {
+      overrides.whitelistSources = String(body.whitelistSources || '')
+        .split(/[\n,;]+/)
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+    }
+    if (body.results !== undefined) overrides.searchResults = Number(body.results) || 5;
+    const result = await testVideoSearch(ctx, { channel, query, overrides });
+    return result;
   });
 
   app.post('/api/admin/content/channels/:id/check-provider', async (request) => {

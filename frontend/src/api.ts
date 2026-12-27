@@ -305,6 +305,38 @@ export async function deleteContentChannel(
   return adminRequest(token, `/admin/content/channels/${channelId}`, { method: 'DELETE' });
 }
 
+export async function testContentVideoSearch(
+  token: string | null,
+  body: {
+    channelId: number;
+    query: string;
+    mode?: 'plusvibe' | 'web' | 'sites';
+    sites?: string;
+    whitelistOnly?: boolean;
+    whitelistSources?: string;
+    results?: number;
+  }
+): Promise<{
+  queries: string[];
+  pages: number;
+  candidates: {
+    pageUrl: string;
+    videoUrl: string;
+    site: string;
+    author: string;
+    title: string;
+    snippet: string;
+    attributionRequired: boolean;
+    license: string;
+  }[];
+  errors: { url: string; error: string }[];
+}> {
+  return adminRequest(token, '/admin/content/video/test', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export async function checkContentProvider(
   token: string | null,
   channelId: number
