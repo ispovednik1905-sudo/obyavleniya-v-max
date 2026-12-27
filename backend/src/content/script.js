@@ -149,6 +149,12 @@ function formatContentLine(line, { isLast = false, isFinalQuestion = false, titl
   if (pollOption) {
     return `${pollOption[1]} — <b>${escapeHtmlText(pollOption[2].trim())}</b>`;
   }
+  if (isFinalQuestion) {
+    const question = /^(.*\?)(\s+.*)?$/u.exec(line);
+    if (question) {
+      return `💬 <b>${escapeHtmlText(question[1].trim())}</b>${question[2] ? escapeHtmlText(question[2]) : ''}`;
+    }
+  }
   const numbered = /^(\d+[.)])\s+(.+)$/u.exec(line);
   if (numbered) {
     const [lead, rest] = splitContentLead(numbered[2], 120);
@@ -209,8 +215,8 @@ export function autoFormatContentText(text, { title = '' } = {}) {
         !isLastBlock &&
         nextIsPoll &&
         lines.length === 1 &&
-        /\?\s*$/u.test(lines[0]) &&
-        lines[0].length <= 350;
+        lines[0].includes('?') &&
+        lines[0].length <= 500;
       return lines
         .map((line) =>
           formatContentLine(line, {
