@@ -393,12 +393,41 @@ export function appendVideoAttribution(text, attribution) {
   return `${base}\n\n${attribution}`;
 }
 
+export async function generateVideoQueries(ctx, post) {
+  const base = buildVideoQueries(post).slice(0, 2);
+  try {
+    if (!ctx.plusvibe) ctx.plusvibe = createPlusVibeClient({ config: ctx.config });
+    const result = await ctx.plusvibe.chatJson({
+      model: ctx.config.plusvibeTextModel,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You generate short English search queries for web video search. Return JSON only: {"queries":["query 1","query 2","query 3"]}. Each query must describe a visible subject of a short video (technology, office, robot, data, finance, city, etc.), 2-5 words, no site names, no quotes.',
+        },
+        { role: 'user', content: String(post?.title || post?.topic || '').slice(0, 300) },
+      ],
+      maxTokens: 200,
+      temperature: 0.4,
+    });
+    const list = Array.isArray(result?.obj?.queries)
+      ? result.obj.queries.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
+    if (list.length) return list.slice(0, 3);
+  } catch {
+    // fallback to keyword queries
+  }
+  return base;
+}
+
 export async function findVideoForPost(ctx, { channel, post, generated }) {
   const settings = videoSettingsFromChannel(channel);
   if (settings.searchMode === 'sites' && !settings.sites.length) {
     return { fallback: true, reason: 'video_no_sites' };
   }
-  const queries = buildVideoQueries({ title: generated?.title || post?.title, topic: post?.topic }).slice(0, 2);
+  const queries = (
+    await generateVideoQueries(ctx, { title: generated?.title || post?.title, topic: post?.topic })
+  ).slice(0, 2);
   if (!queries.length) return { fallback: true, reason: 'video_no_query' };
   const pages = await searchPages(ctx, queries, settings);
   let attempts = 0;
