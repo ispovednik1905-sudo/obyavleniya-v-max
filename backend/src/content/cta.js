@@ -102,7 +102,7 @@ export function applyPollCta(text, pollCta) {
 
 export function pollCtaPrompt(post) {
   const question = extractFinalQuestion(post?.text) || String(post?.topic || '').trim();
-  const tail = stripContentHtml(String(post?.text ?? '')).slice(-1800);
+  const tail = stripContentHtml(String(post?.text ?? '')).slice(-900);
   return {
     system:
       'Ты — редактор канала «AI-индустрия». Придумай мини-опрос к финальному вопросу поста: 2–3 содержательных варианта ответа с эмодзи-реакциями (обычно 👍 и 👎 или тематические) и короткий призыв проголосовать реакциями или написать в комментариях. Варианты должны быть короткими (до 60 символов), на русском, без иероглифов и чужих алфавитов, и логично продолжать вопрос. Верни строго JSON-объект: {"options":[{"emoji":"👍","text":"..."},{"emoji":"👎","text":"..."}],"cta":"Голосуйте реакциями или пишите в комментариях."}',
