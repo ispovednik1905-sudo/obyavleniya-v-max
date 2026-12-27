@@ -100,10 +100,14 @@ test('script helpers render templates, validate text and normalize fields', () =
   assert.equal(normalizeCtype('unknown'), 'post');
   assert.deepEqual(parseRetryDelays(' 60, 300 '), [60, 300]);
   assert.deepEqual(parseRetryDelays('bad'), [60, 300]);
-  assert.equal(scriptCheck('x'.repeat(499)).ok, false);
-  assert.equal(scriptCheck('x'.repeat(500)).ok, true);
-  assert.equal(scriptCheck('x'.repeat(3501)).ok, false);
-  const stop = scriptCheck(`Вступление. Сегодня мы поговорим о моделях. ${'y'.repeat(500)}`, [
+  assert.equal(scriptCheck('а'.repeat(499)).ok, false);
+  assert.equal(scriptCheck('а'.repeat(500)).ok, true);
+  assert.equal(scriptCheck('а'.repeat(3501)).ok, false);
+  assert.equal(scriptCheck('x'.repeat(500)).reason, 'not_russian');
+  const foreign = scriptCheck(`Вступление. ${'т'.repeat(500)} 随机ных ID`, []);
+  assert.equal(foreign.ok, false);
+  assert.match(foreign.reason, /foreign_script/);
+  const stop = scriptCheck(`Вступление. Сегодня мы поговорим о моделях. ${'у'.repeat(500)}`, [
     'сегодня мы поговорим',
   ]);
   assert.equal(stop.ok, false);
