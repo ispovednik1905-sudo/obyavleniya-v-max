@@ -85,7 +85,7 @@ function extractVideoUrls(html, baseUrl) {
     if (value.startsWith('//')) value = `https:${value}`;
     try {
       const absolute = new URL(value, baseUrl).toString();
-      if (/\.(mp4|webm|mov|mkv)(\?|#|$)/i.test(absolute) || /video\//i.test(absolute)) {
+      if (/\.(mp4|webm|mov|mkv)(\?|#|$)/i.test(absolute)) {
         if (!found.includes(absolute)) found.push(absolute);
       }
     } catch {
@@ -147,43 +147,47 @@ async function duckDuckGoSearch(query, limit) {
   return out;
 }
 
-async function searchPages(ctx, queries, settings) {
+async function plusvibeSearchPages(ctx, queries, settings) {
+  if (!ctx.plusvibe) ctx.plusvibe = createPlusVibeClient({ config: ctx.config });
   const results = [];
   const seen = new Set();
-  const mode = settings.searchMode;
-  if (mode === 'plusvibe') {
-    if (!ctx.plusvibe) ctx.plusvibe = createPlusVibeClient({ config: ctx.config });
-    const client = ctx.plusvibe;
-    for (const query of queries) {
-      try {
-        const response = await client.searchWeb(query, { num: settings.searchResults });
-        for (const item of Array.isArray(response?.results) ? response.results : []) {
-          if (!item?.url || seen.has(item.url)) continue;
-          seen.add(item.url);
-          results.push({ url: item.url, title: item.title || '', snippet: item.snippet || '' });
-          if (results.length >= settings.searchResults * 2) break;
-        }
-      } catch {
-        // try next query
-      }
-      if (results.length >= settings.searchResults * 2) break;
-    }
-  } else {
-    const queriesToRun =
-      mode === 'sites' && settings.sites.length
-        ? settings.sites.slice(0, 5).map((site) => `site:${site} ${queries[0]}`)
-        : queries;
-    for (const query of queriesToRun) {
-      const items = await duckDuckGoSearch(query, settings.searchResults).catch(() => []);
-      for (const item of items) {
-        if (seen.has(item.url)) continue;
+  for (const query of queries) {
+    try {
+      const response = await ctx.plusvibe.searchWeb(query, { num: settings.searchResults });
+      for (const item of Array.isArray(response?.results) ? response.results : []) {
+        if (!item?.url || seen.has(item.url)) continue;
         seen.add(item.url);
-        results.push(item);
+        results.push({ url: item.url, title: item.title || '', snippet: item.snippet || '' });
         if (results.length >= settings.searchResults * 2) break;
       }
+    } catch {
+      // try next query
+    }
+    if (results.length >= settings.searchResults * 2) break;
+  }
+  return results;
+}
+
+async function searchPages(ctx, queries, settings) {
+  const mode = settings.searchMode;
+  if (mode === 'plusvibe') return plusvibeSearchPages(ctx, queries, settings);
+  const queriesToRun =
+    mode === 'sites' && settings.sites.length
+      ? settings.sites.slice(0, 5).map((site) => `site:${site} ${queries[0]}`)
+      : queries;
+  const results = [];
+  const seen = new Set();
+  for (const query of queriesToRun) {
+    const items = await duckDuckGoSearch(query, settings.searchResults).catch(() => []);
+    for (const item of items) {
+      if (seen.has(item.url)) continue;
+      seen.add(item.url);
+      results.push(item);
       if (results.length >= settings.searchResults * 2) break;
     }
+    if (results.length >= settings.searchResults * 2) break;
   }
+  if (!results.length) return plusvibeSearchPages(ctx, queriesToRun, settings);
   return results;
 }
 
