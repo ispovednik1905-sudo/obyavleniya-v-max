@@ -415,7 +415,7 @@ const adRecurrenceSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly'] },
+    frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'interval', 'dates'] },
     time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
     days: {
       type: 'array',
@@ -424,14 +424,42 @@ const adRecurrenceSchema = {
       items: { type: 'integer', minimum: 1, maximum: 7 },
     },
     dayOfMonth: { type: 'integer', minimum: 1, maximum: 31 },
+    intervalDays: { type: 'integer', minimum: 1, maximum: 365 },
+    startDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+    dates: {
+      type: 'array',
+      maxItems: 60,
+      items: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d$' },
+    },
   },
 };
+
+const adCategoryEnum = [
+  'real_estate',
+  'education',
+  'finance',
+  'medicine',
+  'bad',
+  'goods',
+  'services',
+  'it',
+  'partner',
+];
 
 const adTemplateProperties = {
   name: { type: 'string', maxLength: 200 },
   text: { type: 'string', maxLength: 4000 },
   linksText: { type: 'string', maxLength: 1500 },
   legalText: { type: 'string', maxLength: 1000 },
+  advertiserId: { type: ['integer', 'null'], minimum: 1 },
+  category: { type: 'string', enum: adCategoryEnum },
+  subcategory: { type: 'string', maxLength: 80 },
+  erid: { type: 'string', maxLength: 120 },
+  disclaimers: { type: 'string', maxLength: 1500 },
+  licenseInfo: { type: 'string', maxLength: 1000 },
+  registrationInfo: { type: 'string', maxLength: 1000 },
+  offerConditions: { type: 'string', maxLength: 2000 },
+  partnerMaterial: { type: 'boolean' },
 };
 
 export const adTemplateBodySchema = {
@@ -462,6 +490,7 @@ const adScheduleProperties = {
   publishAtLocal: { type: 'string', maxLength: 32 },
   recurrence: adRecurrenceSchema,
   pinDurationMinutes: { type: 'integer', minimum: 0, maximum: 525600 },
+  pinUntilLocal: { type: 'string', maxLength: 32 },
   enabled: { type: 'boolean' },
 };
 
@@ -477,4 +506,27 @@ export const adSchedulePatchSchema = {
   additionalProperties: false,
   minProperties: 1,
   properties: adScheduleProperties,
+};
+
+const advertiserProperties = {
+  type: { type: 'string', enum: ['legal', 'ip', 'self_employed'] },
+  name: { type: 'string', minLength: 1, maxLength: 300 },
+  inn: { type: 'string', maxLength: 20 },
+  ogrn: { type: 'string', maxLength: 20 },
+  site: { type: 'string', maxLength: 500 },
+  address: { type: 'string', maxLength: 500 },
+};
+
+export const advertiserBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name'],
+  properties: advertiserProperties,
+};
+
+export const advertiserPatchSchema = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: advertiserProperties,
 };

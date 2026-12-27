@@ -11,6 +11,7 @@ import type {
   AdPublication,
   AdSchedule,
   AdTemplate,
+  Advertiser,
   AdminAction,
   AdminCategory,
   AdminMe,
@@ -535,9 +536,51 @@ export async function getAdTemplates(token: string | null): Promise<{ templates:
   return adminRequest(token, '/admin/ads/templates');
 }
 
+export async function getAdvertisers(token: string | null): Promise<{ advertisers: Advertiser[] }> {
+  return adminRequest(token, '/admin/ads/advertisers');
+}
+
+export async function createAdvertiser(
+  token: string | null,
+  body: { type?: string; name: string; inn?: string; ogrn?: string; site?: string; address?: string }
+): Promise<{ advertiser: Advertiser }> {
+  return adminRequest(token, '/admin/ads/advertisers', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateAdvertiser(
+  token: string | null,
+  id: number,
+  patch: Record<string, unknown>
+): Promise<{ advertiser: Advertiser }> {
+  return adminRequest(token, `/admin/ads/advertisers/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAdvertiser(token: string | null, id: number): Promise<{ ok: boolean }> {
+  return adminRequest(token, `/admin/ads/advertisers/${id}`, { method: 'DELETE' });
+}
+
+export async function getAdGuide(token: string | null): Promise<{ title: string; markdown: string }> {
+  return adminRequest(token, '/admin/ads/guide');
+}
+
+export async function downloadAdGuide(token: string | null): Promise<Blob> {
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : initDataHeaders();
+  const response = await fetch(`${API}/admin/ads/guide/download`, { headers });
+  if (!response.ok) throw new ApiError('server.error', `HTTP ${response.status}`);
+  return response.blob();
+}
+
 export async function createAdTemplate(
   token: string | null,
-  body: { name?: string; text: string; linksText?: string; legalText?: string }
+  body: Record<string, unknown>
 ): Promise<{ template: AdTemplate }> {
   return adminRequest(token, '/admin/ads/templates', {
     method: 'POST',
@@ -548,7 +591,7 @@ export async function createAdTemplate(
 export async function updateAdTemplate(
   token: string | null,
   id: number,
-  patch: { name?: string; text?: string; linksText?: string; legalText?: string }
+  patch: Record<string, unknown>
 ): Promise<{ template: AdTemplate }> {
   return adminRequest(token, `/admin/ads/templates/${id}`, {
     method: 'PATCH',
@@ -563,11 +606,12 @@ export async function deleteAdTemplate(token: string | null, id: number): Promis
 export async function uploadAdTemplateMedia(
   token: string | null,
   id: number,
-  file: File
+  file: File,
+  kind: 'image' | 'video' = 'image'
 ): Promise<{ template: AdTemplate }> {
   const form = new FormData();
   form.append('file', file);
-  return adminRequest(token, `/admin/ads/templates/${id}/media`, {
+  return adminRequest(token, `/admin/ads/templates/${id}/media?kind=${kind}`, {
     method: 'POST',
     body: form,
   });
@@ -619,12 +663,16 @@ export async function createAdSchedule(
     scheduleType: 'once' | 'recurring';
     publishAtLocal?: string;
     recurrence?: {
-      frequency: 'daily' | 'weekly' | 'monthly';
-      time: string;
+      frequency: 'daily' | 'weekly' | 'monthly' | 'interval' | 'dates';
+      time?: string;
       days?: number[];
       dayOfMonth?: number;
+      intervalDays?: number;
+      startDate?: string;
+      dates?: string[];
     };
     pinDurationMinutes?: number;
+    pinUntilLocal?: string;
     enabled?: boolean;
   }
 ): Promise<{ schedule: AdSchedule }> {
