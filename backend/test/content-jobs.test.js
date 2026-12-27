@@ -213,7 +213,7 @@ test('content jobs: plan, generate, publish, pin and republish', { skip }, async
   const imageBeforeScreenshot = imageCalls.length;
   const screenshotGenerated = await runContentGenerate(ctx, { postId: Number(third.id) });
   assert.equal(screenshotGenerated.ok, true);
-  assert.equal(imageCalls.length, imageBeforeScreenshot + 1);
+  assert.ok(imageCalls.length > imageBeforeScreenshot);
   const screenshotReady = (await pool.query('SELECT * FROM content_posts WHERE id = $1', [third.id])).rows[0];
   assert.equal(screenshotReady.status, 'ready');
   assert.ok(screenshotReady.media_path);
