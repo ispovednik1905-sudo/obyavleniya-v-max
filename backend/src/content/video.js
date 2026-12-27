@@ -429,30 +429,33 @@ export async function findVideoForPost(ctx, { channel, post, generated }) {
     await generateVideoQueries(ctx, { title: generated?.title || post?.title, topic: post?.topic })
   ).slice(0, 2);
   if (!queries.length) return { fallback: true, reason: 'video_no_query' };
-  const pages = await searchPages(ctx, queries, settings);
   let attempts = 0;
-  for (const page of pages) {
+  for (const query of queries) {
     if (attempts >= settings.maxAttempts) break;
-    let fetched;
-    try {
-      fetched = await fetchPage(page.url);
-    } catch {
-      continue;
-    }
-    const urls = fetched.directVideo ? [page.url] : fetched.urls;
-    for (const videoUrl of urls) {
+    const pages = await searchPages(ctx, [query], settings);
+    for (const page of pages) {
       if (attempts >= settings.maxAttempts) break;
-      const candidate = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
-      if (!isWhitelisted(candidate.videoUrl, settings) && !isWhitelisted(candidate.pageUrl, settings)) continue;
-      attempts += 1;
-      const result = await downloadVideoCandidate(ctx, channel, candidate, settings);
-      if (result.media) {
-        const attribution = videoAttributionLine(result.meta, settings.attributionMode);
-        result.meta.attributionText = attribution;
-        result.attribution = attribution;
-        return result;
+      let fetched;
+      try {
+        fetched = await fetchPage(page.url);
+      } catch {
+        continue;
       }
-      if (result.fallback) return { fallback: true, reason: result.reason || 'video_fallback' };
+      const urls = fetched.directVideo ? [page.url] : fetched.urls;
+      for (const videoUrl of urls) {
+        if (attempts >= settings.maxAttempts) break;
+        const candidate = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
+        if (!isWhitelisted(candidate.videoUrl, settings) && !isWhitelisted(candidate.pageUrl, settings)) continue;
+        attempts += 1;
+        const result = await downloadVideoCandidate(ctx, channel, candidate, settings);
+        if (result.media) {
+          const attribution = videoAttributionLine(result.meta, settings.attributionMode);
+          result.meta.attributionText = attribution;
+          result.attribution = attribution;
+          return result;
+        }
+        if (result.fallback) return { fallback: true, reason: result.reason || 'video_fallback' };
+      }
     }
   }
   return { fallback: true, reason: 'video_not_found' };
