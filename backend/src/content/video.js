@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { fetchWithRetry } from '../fetch-retry.js';
 import { isPathInside } from '../upload.js';
 import { createPlusVibeClient } from './plusvibe.js';
+import { downloadYtDlp, probeYtDlp } from './ytdlp.js';
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTENSIONS = new Map([
@@ -216,20 +217,31 @@ export function buildVideoQueries(post) {
   return queries.slice(0, 3);
 }
 
-function candidateMetadata(page, videoUrl) {
+function candidateMetadata(page, videoUrl, probe = null) {
   const site = hostOf(page?.url || videoUrl);
-  const author = page?.title || site;
   const stock = KNOWN_STOCK_HOSTS.some((host) => site === host || site.endsWith(`.${host}`));
+  const author = probe?.uploader || page?.title || site;
   return {
     pageUrl: page?.url || videoUrl,
     videoUrl,
     site,
     author: author.slice(0, 200),
-    title: String(page?.title || '').slice(0, 200),
+    title: String(probe?.title || page?.title || '').slice(0, 200),
     snippet: String(page?.snippet || '').slice(0, 400),
     attributionRequired: !stock,
-    license: stock ? 'stock' : 'unknown',
+    license: probe?.license || (stock ? 'stock' : 'unknown'),
+    extractor: probe?.extractor || '',
+    duration: probe?.duration ?? null,
+    ytdlp: Boolean(probe),
   };
+}
+
+function probeAllowed(probe, settings) {
+  if (!probe || probe.isLive) return false;
+  if (probe.duration !== null) {
+    if (probe.duration < settings.minSeconds) return false;
+  }
+  return true;
 }
 
 async function collectVideoCandidates(ctx, queries, settings) {
@@ -246,6 +258,13 @@ async function collectVideoCandidates(ctx, queries, settings) {
         const meta = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
         if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
         if (candidates.length >= settings.searchResults) break;
+      }
+      if (!urls.length && candidates.length < settings.searchResults) {
+        const probe = await probeYtDlp(page.url);
+        if (probeAllowed(probe, settings) && (isWhitelisted(page.url, settings) || !settings.whitelistOnly)) {
+          const meta = candidateMetadata({ ...page, title: page.title || probe.title }, page.url, probe);
+          if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
+        }
       }
     } catch (error) {
       errors.push({ url: page.url, error: String(error?.message || error).slice(0, 200) });
@@ -330,27 +349,40 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
   }
   await storage.ensureDirectories();
   const tempPath = path.join(storage.mediaDirectory, `${crypto.randomUUID()}.download`);
+  const ytdlpDir = path.join(storage.mediaDirectory, `ytdlp-${crypto.randomUUID()}`);
   let finalPath = '';
+  let sourcePath = tempPath;
+  let ext;
+  let ytdlpMeta = null;
+  const directVideo = /\.(mp4|webm|mov|mkv)(\?|#|$)/i.test(candidate.videoUrl) && !candidate.ytdlp;
   try {
-    const response = await fetchWithRetry(
-      candidate.videoUrl,
-      { headers: { 'User-Agent': USER_AGENT, Referer: candidate.pageUrl || '' }, timeoutMs: 180_000 },
-      2,
-      1000
-    );
-    if (!response.ok || !response.body) throw new Error(`video download ${response.status}`);
-    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-    const urlExt = path.extname(new URL(candidate.videoUrl).pathname).slice(1).toLowerCase();
-    let ext = VIDEO_EXTENSIONS.has(urlExt) ? urlExt : '';
-    if (!ext) {
-      if (contentType.includes('webm')) ext = 'webm';
-      else if (contentType.includes('quicktime')) ext = 'mov';
-      else if (contentType.includes('matroska')) ext = 'mkv';
-      else ext = 'mp4';
+    if (directVideo) {
+      const response = await fetchWithRetry(
+        candidate.videoUrl,
+        { headers: { 'User-Agent': USER_AGENT, Referer: candidate.pageUrl || '' }, timeoutMs: 180_000 },
+        2,
+        1000
+      );
+      if (!response.ok || !response.body) throw new Error(`video download ${response.status}`);
+      const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+      const urlExt = path.extname(new URL(candidate.videoUrl).pathname).slice(1).toLowerCase();
+      ext = VIDEO_EXTENSIONS.has(urlExt) ? urlExt : '';
+      if (!ext) {
+        if (contentType.includes('webm')) ext = 'webm';
+        else if (contentType.includes('quicktime')) ext = 'mov';
+        else if (contentType.includes('matroska')) ext = 'mkv';
+        else ext = 'mp4';
+      }
+      await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tempPath, { mode: 0o600 }));
+    } else {
+      const downloaded = await downloadYtDlp(candidate.videoUrl, ytdlpDir, { maxFilesize: '250M' });
+      sourcePath = downloaded.filePath;
+      const downloadedExt = path.extname(downloaded.filePath).slice(1).toLowerCase();
+      ext = VIDEO_EXTENSIONS.has(downloadedExt) ? downloadedExt : 'mp4';
+      ytdlpMeta = await probeYtDlp(candidate.videoUrl);
     }
-    await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tempPath, { mode: 0o600 }));
-    let stat = await fsp.stat(tempPath);
-    let probe = await probeVideo(tempPath);
+    let stat = await fsp.stat(sourcePath);
+    let probe = await probeVideo(sourcePath);
     if (probe.duration !== null && probe.duration < settings.minSeconds) {
       return { skipped: true, reason: 'too_short' };
     }
@@ -360,7 +392,7 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       if (settings.processMode === 'fallback') return { fallback: true, reason: 'process_mode' };
       if (settings.processMode === 'skip') return { skipped: true, reason: 'format_or_size' };
       finalPath = path.join(storage.mediaDirectory, `${crypto.randomUUID()}.mp4`);
-      await transcodeVideo(tempPath, finalPath, durationLimit ? settings.maxSeconds : 0);
+      await transcodeVideo(sourcePath, finalPath, durationLimit ? settings.maxSeconds : 0);
       stat = await fsp.stat(finalPath);
       if (stat.size > MAX_VIDEO_BYTES) {
         return settings.fallbackCover ? { fallback: true, reason: 'too_large' } : { skipped: true, reason: 'too_large' };
@@ -369,22 +401,25 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       ext = 'mp4';
     } else {
       finalPath = path.join(storage.mediaDirectory, `${crypto.randomUUID()}.${ext}`);
-      await fsp.rename(tempPath, finalPath).catch(async () => {
-        await fsp.copyFile(tempPath, finalPath);
-        await fsp.rm(tempPath, { force: true });
+      await fsp.rename(sourcePath, finalPath).catch(async () => {
+        await fsp.copyFile(sourcePath, finalPath);
+        await fsp.rm(sourcePath, { force: true });
       });
     }
     if (!isPathInside(storage.mediaDirectory, finalPath)) throw new Error('video_outside_storage');
+    const site = candidate.site || hostOf(candidate.videoUrl);
+    const stock = KNOWN_STOCK_HOSTS.some((host) => site === host || site.endsWith(`.${host}`));
     const meta = {
       sourceUrl: candidate.videoUrl,
       sourcePageUrl: candidate.pageUrl || '',
-      sourceSite: candidate.site || hostOf(candidate.videoUrl),
-      sourceTitle: candidate.title || '',
-      sourceAuthor: candidate.author || candidate.site || '',
-      sourceLicense: candidate.license || 'unknown',
-      attributionRequired: Boolean(candidate.attributionRequired),
+      sourceSite: site,
+      sourceTitle: ytdlpMeta?.title || candidate.title || '',
+      sourceAuthor: ytdlpMeta?.uploader || candidate.author || site || '',
+      sourceLicense: ytdlpMeta?.license || candidate.license || (stock ? 'stock' : 'unknown'),
+      attributionRequired: !stock && Boolean(candidate.attributionRequired || !ytdlpMeta),
       attributionText: '',
       durationSeconds: probe.duration || null,
+      extractor: ytdlpMeta?.extractor || candidate.extractor || '',
       fallback: false,
       searchedAt: new Date().toISOString(),
     };
@@ -403,6 +438,7 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
     return { skipped: true, reason: String(error?.message || error).slice(0, 200) };
   } finally {
     await fsp.rm(tempPath, { force: true }).catch(() => {});
+    await fsp.rm(ytdlpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -479,9 +515,17 @@ export async function findVideoForPost(ctx, { channel, post, generated }) {
           continue;
         }
         const urls = fetched.directVideo ? [page.url] : fetched.urls;
-        for (const videoUrl of urls) {
+        const candidates = urls.map((videoUrl) =>
+          candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl)
+        );
+        if (!urls.length && attempts < passSettings.maxAttempts) {
+          const probe = await probeYtDlp(page.url);
+          if (probeAllowed(probe, passSettings)) {
+            candidates.push(candidateMetadata({ ...page, title: page.title || probe.title }, page.url, probe));
+          }
+        }
+        for (const candidate of candidates) {
           if (attempts >= passSettings.maxAttempts) break;
-          const candidate = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
           if (!isWhitelisted(candidate.videoUrl, passSettings) && !isWhitelisted(candidate.pageUrl, passSettings)) continue;
           attempts += 1;
           const result = await downloadVideoCandidate(ctx, channel, candidate, passSettings);
