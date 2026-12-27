@@ -394,3 +394,26 @@ button:active { transform: translateY(1px); }
 .ads-media-item button { padding: 6px 8px; font-size: 12px; }
 .ads-channels { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 4px; }
 .ads-preview { margin: 6px 0; padding: 10px; border-radius: 10px; background: #f7fafc; border: 1px solid #e4e9ef; white-space: pre-wrap; font: inherit; font-size: 13px; }
+
+.ads-studio h2 { margin: 0; }
+.ads-create-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .ads-create-grid { grid-template-columns: 1fr; } }
+.ads-create-main, .ads-create-side { display: grid; gap: 12px; align-content: start; }
+.ads-upload-button { display: inline-flex; align-items: center; cursor: pointer; }
+.ads-preview-card { border: 1px solid #e4e9ef; border-radius: 14px; padding: 12px; background: #fff; display: grid; gap: 8px; }
+.ads-preview-media { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ads-preview-media img, .ads-preview-media video { width: 100%; height: 84px; object-fit: cover; border-radius: 8px; }
+.ads-checklist { border-radius: 10px; padding: 10px 12px; font-size: 13px; border: 1px solid #e4e9ef; }
+.ads-checklist ul { margin: 6px 0 0; padding-left: 18px; }
+.ads-checklist.ok { background: #e7f3e9; color: #1f6b36; border-color: #bfe1c8; }
+.ads-checklist.errors { background: #fdecee; color: #a4262e; border-color: #f3c1c6; }
+.ads-checklist.warnings { background: #fff5db; color: #7a5a00; border-color: #ead9a5; }
+.ads-checklist-wrap { display: grid; gap: 8px; }
+.ads-media-item video { width: 100%; height: 110px; border-radius: 10px; border: 1px solid #e4e9ef; background: #000; }
+.ads-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.ads-calendar-head { font-size: 12px; font-weight: 700; color: #687080; text-align: center; padding: 4px; }
+.ads-calendar-cell { min-height: 82px; border: 1px solid #eef1f4; border-radius: 8px; padding: 4px; display: flex; flex-direction: column; gap: 3px; font-size: 11px; overflow: hidden; }
+.ads-calendar-cell.today { border-color: #168ce6; background: #f4faff; }
+.ads-calendar-cell.empty { background: #fafbfc; }
+.ads-calendar-event { background: #eef7ff; color: #1668a8; border-radius: 5px; padding: 2px 4px; overflow-wrap: anywhere; }
+.ads-guide { white-space: pre-wrap; background: #f7fafc; border: 1px solid #e4e9ef; border-radius: 12px; padding: 14px; font-size: 13px; line-height: 1.5; max-height: 70vh; overflow: auto; }

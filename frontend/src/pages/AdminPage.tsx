@@ -14,8 +14,9 @@ import type {
 } from '../types';
 import { useToast } from '../components/Toast';
 import ContentAdminPage from './ContentAdminPage';
+import AdsStudioPage from './AdsStudioPage';
 
-type Tab = 'sync' | 'schedule' | 'vk' | 'content' | 'categories' | 'moderation' | 'rules';
+type Tab = 'sync' | 'schedule' | 'vk' | 'content' | 'ads' | 'categories' | 'moderation' | 'rules';
 type Mode = 'none' | 'initData' | 'token';
 
 function formatAmount(amount: number): string {
@@ -675,7 +676,7 @@ export default function AdminPage() {
     authedRole === 'moderator'
       ? ['moderation']
       : authedRole === 'admin'
-        ? ['sync', 'schedule', 'vk', 'content', 'categories', 'moderation', 'rules']
+        ? ['sync', 'schedule', 'vk', 'content', 'ads', 'categories', 'moderation', 'rules']
         : [];
 
   return (
@@ -754,6 +755,7 @@ export default function AdminPage() {
           {error ? <p className="error">{error}</p> : null}
 
           {tab === 'content' ? <ContentAdminPage token={mode === 'token' ? token : null} /> : null}
+          {tab === 'ads' ? <AdsStudioPage token={mode === 'token' ? token : null} /> : null}
 
           {tab === 'schedule' ? (
             <div className="admin-section">

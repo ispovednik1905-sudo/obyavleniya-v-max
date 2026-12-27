@@ -324,9 +324,35 @@ export type RecurringPost = {
 };
 export type AdMedia = {
   index: number;
+  kind: 'image' | 'video';
   mime: string;
   width: number | null;
   height: number | null;
+  size: number | null;
+  originalName: string;
+};
+
+export type AdCategory =
+  | 'real_estate'
+  | 'education'
+  | 'finance'
+  | 'medicine'
+  | 'bad'
+  | 'goods'
+  | 'services'
+  | 'it'
+  | 'partner';
+
+export type Advertiser = {
+  id: number;
+  type: 'legal' | 'ip' | 'self_employed';
+  name: string;
+  inn: string;
+  ogrn: string;
+  site: string;
+  address: string;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type AdTemplate = {
@@ -335,7 +361,17 @@ export type AdTemplate = {
   text: string;
   linksText: string;
   legalText: string;
+  advertiserId: number | null;
+  category: AdCategory;
+  subcategory: string;
+  erid: string;
+  disclaimers: string;
+  licenseInfo: string;
+  registrationInfo: string;
+  offerConditions: string;
+  partnerMaterial: boolean;
   media: AdMedia[];
+  mediaCounts: { total: number; images: number; videos: number };
   createdAt: string;
   updatedAt: string;
 };
@@ -348,13 +384,16 @@ export type AdChannel = {
   enabled: boolean;
 };
 
-export type AdRecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
+export type AdRecurrenceFrequency = 'daily' | 'weekly' | 'monthly' | 'interval' | 'dates';
 
 export type AdRecurrence = {
   frequency: AdRecurrenceFrequency;
   time: string;
   days: number[];
   dayOfMonth: number | null;
+  intervalDays: number | null;
+  startDate: string;
+  dates: string[];
 };
 
 export type AdScheduleStatus = 'active' | 'paused' | 'done' | 'cancelled';
@@ -366,7 +405,17 @@ export type AdSchedule = {
   text: string;
   linksText: string;
   legalText: string;
+  advertiserId: number | null;
+  category: AdCategory;
+  subcategory: string;
+  erid: string;
+  disclaimers: string;
+  licenseInfo: string;
+  registrationInfo: string;
+  offerConditions: string;
+  partnerMaterial: boolean;
   media: AdMedia[];
+  mediaCounts: { total: number; images: number; videos: number };
   maxChatIds: string[];
   timezone: string;
   scheduleType: 'once' | 'recurring';
@@ -374,6 +423,8 @@ export type AdSchedule = {
   publishAtLocal: string;
   recurrence: AdRecurrence;
   pinDurationMinutes: number;
+  pinUntil: string | null;
+  pinUntilLocal: string;
   enabled: boolean;
   status: AdScheduleStatus;
   lastSlotKey: string | null;

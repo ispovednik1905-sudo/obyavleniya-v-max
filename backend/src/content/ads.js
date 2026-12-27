@@ -8,6 +8,7 @@ import {
   publishMaxMessage,
   unpinMaxMessage,
   uploadImage,
+  uploadVideo,
 } from '../max.js';
 import { isPathInside } from '../upload.js';
 import { localDateTime } from '../recurring.js';
@@ -21,6 +22,26 @@ const CHAT_ID_PATTERN = /^-?\d{1,30}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const MAX_AD_IMAGES = 10;
+export const MAX_AD_VIDEOS = 2;
+export const MAX_AD_MEDIA = 12;
+export const MAX_AD_VIDEO_BYTES = 250 * 1024 * 1024;
+export const AD_CATEGORIES = new Set([
+  'real_estate',
+  'education',
+  'finance',
+  'medicine',
+  'bad',
+  'goods',
+  'services',
+  'it',
+  'partner',
+]);
+export const AD_VIDEO_EXTENSIONS = new Map([
+  ['mp4', 'video/mp4'],
+  ['mov', 'video/quicktime'],
+  ['mkv', 'video/x-matroska'],
+  ['webm', 'video/webm'],
+]);
 
 export function normalizeAdMedia(value) {
   let source = value;
@@ -34,21 +55,44 @@ export function normalizeAdMedia(value) {
   if (!Array.isArray(source)) return [];
   return source
     .filter((item) => item && typeof item === 'object' && typeof item.path === 'string' && item.path.trim())
-    .slice(0, MAX_AD_IMAGES)
-    .map((item) => ({
-      path: item.path,
-      mime: typeof item.mime === 'string' && item.mime ? item.mime : 'image/jpeg',
-      width: Number(item.width) || null,
-      height: Number(item.height) || null,
-    }));
+    .slice(0, MAX_AD_MEDIA)
+    .map((item) => {
+      const kind = item.kind === 'video' ? 'video' : 'image';
+      return {
+        kind,
+        path: item.path,
+        mime:
+          typeof item.mime === 'string' && item.mime
+            ? item.mime
+            : kind === 'video'
+              ? 'video/mp4'
+              : 'image/jpeg',
+        width: Number(item.width) || null,
+        height: Number(item.height) || null,
+        size: Number(item.size) || null,
+        originalName: typeof item.originalName === 'string' ? item.originalName.slice(0, 255) : '',
+      };
+    });
+}
+
+export function mediaCounts(value) {
+  const media = normalizeAdMedia(value);
+  return {
+    total: media.length,
+    images: media.filter((item) => item.kind === 'image').length,
+    videos: media.filter((item) => item.kind === 'video').length,
+  };
 }
 
 export function publicAdMedia(value) {
   return normalizeAdMedia(value).map((item, index) => ({
     index,
+    kind: item.kind,
     mime: item.mime,
     width: item.width,
     height: item.height,
+    size: item.size,
+    originalName: item.originalName,
   }));
 }
 
@@ -65,9 +109,12 @@ export function normalizeAdChatIds(value) {
   return out;
 }
 
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const LOCAL_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/;
+
 export function normalizeRecurrence(input) {
   const source = input && typeof input === 'object' ? input : {};
-  const frequency = ['daily', 'weekly', 'monthly'].includes(String(source.frequency))
+  const frequency = ['daily', 'weekly', 'monthly', 'interval', 'dates'].includes(String(source.frequency))
     ? String(source.frequency)
     : 'weekly';
   const time = TIME_PATTERN.test(String(source.time || '').trim()) ? String(source.time).trim() : '';
@@ -78,14 +125,24 @@ export function normalizeRecurrence(input) {
   const rawDayOfMonth = Number(source.dayOfMonth);
   const dayOfMonth =
     Number.isInteger(rawDayOfMonth) && rawDayOfMonth >= 1 && rawDayOfMonth <= 31 ? rawDayOfMonth : null;
-  return { frequency, time, days, dayOfMonth };
+  const rawIntervalDays = Number(source.intervalDays);
+  const intervalDays =
+    Number.isInteger(rawIntervalDays) && rawIntervalDays >= 1 && rawIntervalDays <= 365 ? rawIntervalDays : null;
+  const startDate = DATE_PATTERN.test(String(source.startDate || '').trim()) ? String(source.startDate).trim() : '';
+  const rawDates = Array.isArray(source.dates) ? source.dates : [];
+  const dates = [...new Set(rawDates.map((item) => String(item || '').trim()).filter((item) => LOCAL_DATETIME_PATTERN.test(item)))]
+    .sort()
+    .slice(0, 60);
+  return { frequency, time, days, dayOfMonth, intervalDays, startDate, dates };
 }
 
 export function isValidRecurrence(input) {
   const recurrence = normalizeRecurrence(input);
+  if (recurrence.frequency === 'dates') return recurrence.dates.length > 0;
   if (!recurrence.time) return false;
   if (recurrence.frequency === 'weekly' && !recurrence.days.length) return false;
   if (recurrence.frequency === 'monthly' && !recurrence.dayOfMonth) return false;
+  if (recurrence.frequency === 'interval' && (!recurrence.intervalDays || !recurrence.startDate)) return false;
   return true;
 }
 
@@ -93,6 +150,17 @@ export function recurrenceDue(recurrenceInput, timeZone, now = new Date()) {
   const recurrence = normalizeRecurrence(recurrenceInput);
   if (!isValidRecurrence(recurrence)) return null;
   const tz = isValidTimezone(timeZone) ? timeZone : DEFAULT_TIMEZONE;
+  if (recurrence.frequency === 'dates') {
+    for (const item of recurrence.dates) {
+      const scheduledFor = parsePublishAtLocal(item, tz);
+      if (!scheduledFor) continue;
+      const delta = now.getTime() - scheduledFor.getTime();
+      if (delta >= 0 && delta <= AD_SLOT_WINDOW_MINUTES * 60_000) {
+        return { slotKey: item, scheduledFor };
+      }
+    }
+    return null;
+  }
   const local = localDateTime(now, tz);
   const parsed = parseTime(recurrence.time);
   if (!parsed) return null;
@@ -103,6 +171,13 @@ export function recurrenceDue(recurrenceInput, timeZone, now = new Date()) {
   const [year, month, day] = local.dateKey.split('-').map(Number);
   if (recurrence.frequency === 'weekly' && !recurrence.days.includes(local.isoWeekday)) return null;
   if (recurrence.frequency === 'monthly' && day !== recurrence.dayOfMonth) return null;
+  if (recurrence.frequency === 'interval') {
+    const start = recurrence.startDate.split('-').map(Number);
+    const startUtc = Date.UTC(start[0], start[1] - 1, start[2]);
+    const nowUtc = Date.UTC(year, month - 1, day);
+    const diffDays = Math.round((nowUtc - startUtc) / 86_400_000);
+    if (diffDays < 0 || diffDays % recurrence.intervalDays !== 0) return null;
+  }
   return {
     slotKey: `${local.dateKey} ${recurrence.time}`,
     scheduledFor: zonedTimeToUtc(year, month, day, parsed.hour, parsed.minute, tz),
@@ -147,11 +222,110 @@ export function formatLocalDateTimeInput(value, timeZone) {
   return `${parts.year}-${parts.month}-${parts.day}T${hour}:${parts.minute}`;
 }
 
+const CREDIT_RE = /(кредит|займ|займа|ипотек|рассрочк|ставк|процентн|полная стоимость кредита|ПСК)/i;
+const INVEST_RE = /(инвест|доходност|облигац|ценные бумаги|акци[ийя]|форекс|доверительное управление)/i;
+const DDU_RE = /(долев\w*\s+строительств|ДДУ|новостройк|квартир\w*\s+.*(строй|сдач))/i;
+const PROMO_RE = /(акци[яию]|скидк|промокод|конкурс|розыгрыш|приз)/i;
+const PROHIBITED_RE =
+  /(алкогол|спиртн|пивн|водк|табак|никотин|вейп|кальян|казино|букмекер|ставки на спорт|криптовалют|биткоин|цифров\w*\s+валют|наркотик|психотроп|оружи|взрывчат|написан\w*\s+диплом|дипломн\w*\s+работ|диссертац)/i;
+const FORBIDDEN_CLAIM_RE =
+  /(100\s*%|гарантир\w*\s+(доход|результат|эффект|трудоустройств|излеч)|гаранти\w*\s+(трудоустройств|доход|результат)|лечит|излечива|вылечива|без противопоказаний|полностью безопас|лучш\w*\s+на рынке)/i;
+const FOREIGN_PRICE_RE = /(\d[\d\s]*\s*(\$|€|usd|eur|доллар|евро))/i;
+const RUB_PRICE_RE = /(₽|руб|рубл)/i;
+
+export function isPartnerMaterial(row) {
+  return row?.partner_material === true || row?.partnerMaterial === true;
+}
+
+export function buildLegalBlock(advertiser, erid) {
+  if (!advertiser || !String(advertiser.name || '').trim()) return '';
+  const parts = [String(advertiser.name).trim()];
+  if (String(advertiser.inn || '').trim()) parts.push(`ИНН ${String(advertiser.inn).trim()}`);
+  if (String(advertiser.ogrn || '').trim()) {
+    parts.push(`${advertiser.type === 'legal' ? 'ОГРН' : 'ОГРНИП'} ${String(advertiser.ogrn).trim()}`);
+  }
+  if (String(erid || '').trim()) parts.push(`erid: ${String(erid).trim()}`);
+  return `Реклама. ${parts.join(', ')}`;
+}
+
+export function mandatoryDisclaimers(row) {
+  const text = [
+    row?.text,
+    row?.offer_conditions ?? row?.offerConditions,
+    row?.license_info ?? row?.licenseInfo,
+    row?.registration_info ?? row?.registrationInfo,
+  ]
+    .map((part) => String(part ?? ''))
+    .join('\n');
+  const list = [];
+  const category = String(row?.category || 'goods');
+  if (category === 'medicine') list.push('Имеются противопоказания. Необходима консультация специалиста.');
+  if (category === 'bad') list.push('Не является лекарственным средством.');
+  if (category === 'finance' && CREDIT_RE.test(text)) {
+    list.push('Изучите все условия кредита (займа). Оценивайте свои финансовые возможности и риски.');
+  } else if (category === 'finance') {
+    if (INVEST_RE.test(text)) list.push('Инвестиции связаны с риском потери денежных средств.');
+    list.push('Оценивайте свои финансовые возможности и риски.');
+  }
+  if (isPartnerMaterial(row)) list.push('Материал содержит партнёрские ссылки.');
+  return list;
+}
+
 export function buildAdText(row) {
-  return [row?.text, row?.links_text ?? row?.linksText, row?.legal_text ?? row?.legalText]
+  const parts = [
+    row?.text,
+    row?.links_text ?? row?.linksText,
+    row?.disclaimers,
+    ...mandatoryDisclaimers(row),
+    row?.license_info ?? row?.licenseInfo,
+    row?.registration_info ?? row?.registrationInfo,
+    row?.offer_conditions ?? row?.offerConditions,
+    row?.legal_text ?? row?.legalText,
+  ]
     .map((part) => String(part ?? '').trim())
-    .filter(Boolean)
-    .join('\n\n');
+    .filter(Boolean);
+  const unique = [];
+  for (const part of parts) {
+    if (!unique.includes(part)) unique.push(part);
+  }
+  return unique.join('\n\n');
+}
+
+export function validateAdCompliance(row, advertiser = null) {
+  const errors = [];
+  const warnings = [];
+  const text = String(row?.text ?? '');
+  const category = String(row?.category ?? '');
+  const erid = String(row?.erid ?? '').trim();
+  const licenseInfo = String(row?.license_info ?? row?.licenseInfo ?? '').trim();
+  const registrationInfo = String(row?.registration_info ?? row?.registrationInfo ?? '').trim();
+  const offerConditions = String(row?.offer_conditions ?? row?.offerConditions ?? '').trim();
+  if (!text.trim()) errors.push('missing_text');
+  if (!AD_CATEGORIES.has(category)) errors.push('missing_category');
+  if (!advertiser || !String(advertiser.name || '').trim()) errors.push('missing_advertiser');
+  else if (!String(advertiser.inn || '').trim()) errors.push('missing_advertiser_inn');
+  if (!erid) errors.push('missing_erid');
+  if (PROHIBITED_RE.test(text)) errors.push('prohibited_goods');
+  if (FOREIGN_PRICE_RE.test(text) && !RUB_PRICE_RE.test(text)) errors.push('currency_not_rub');
+  const forbidden = FORBIDDEN_CLAIM_RE.test(text);
+  if (forbidden && ['medicine', 'bad', 'finance', 'education'].includes(category)) {
+    errors.push('forbidden_claim');
+  } else if (forbidden) {
+    warnings.push('forbidden_claim');
+  }
+  if ((category === 'medicine' || category === 'education') && !licenseInfo) {
+    errors.push('missing_license');
+  }
+  if (category === 'bad' && !registrationInfo) errors.push('missing_registration');
+  if (category === 'finance' && CREDIT_RE.test(text) && !offerConditions) {
+    errors.push('missing_offer_conditions');
+  }
+  if (category === 'real_estate' && DDU_RE.test(text) && !offerConditions) {
+    errors.push('missing_offer_conditions');
+  }
+  if (category === 'partner' && !isPartnerMaterial(row)) errors.push('missing_partner_flag');
+  if (PROMO_RE.test(text) && !offerConditions) errors.push('missing_offer_conditions');
+  return { ok: errors.length === 0, errors, warnings };
 }
 
 export async function listAdChannels(ctx, { refresh = false } = {}) {
@@ -232,22 +406,44 @@ export async function publishAdPublication(ctx, publication) {
   ]);
   const schedule = scheduleResult.rows[0];
   if (!schedule) throw new Error('ads.schedule_not_found');
+  let advertiser = null;
+  if (schedule.advertiser_id) {
+    const advertiserResult = await pool.query('SELECT * FROM advertisers WHERE id = $1', [
+      schedule.advertiser_id,
+    ]);
+    advertiser = advertiserResult.rows[0] || null;
+  }
+  const compliance = validateAdCompliance(schedule, advertiser);
+  if (!compliance.ok) {
+    throw new Error(`ads.compliance_failed:${compliance.errors.join(',')}`);
+  }
+  const legalText = String(schedule.legal_text || '').trim() || buildLegalBlock(advertiser, schedule.erid);
   const attachments = [];
   for (const media of normalizeAdMedia(schedule.media)) {
     if (!isPathInside(config.mediaDirectory, media.path)) {
       throw new Error('ads.media_outside_storage');
     }
     const buffer = await fs.readFile(media.path);
-    const token = await uploadImage(
-      buffer,
-      path.basename(media.path),
-      media.mime || 'image/jpeg',
-      config.botToken,
-      config.uploadUrl
-    );
-    attachments.push({ type: 'image', payload: { token } });
+    const token =
+      media.kind === 'video'
+        ? await uploadVideo(
+            buffer,
+            media.originalName || path.basename(media.path),
+            media.mime || 'video/mp4',
+            config.botToken,
+            config.uploadUrl,
+            { timeoutMs: 300_000 }
+          )
+        : await uploadImage(
+            buffer,
+            path.basename(media.path),
+            media.mime || 'image/jpeg',
+            config.botToken,
+            config.uploadUrl
+          );
+    attachments.push({ type: media.kind === 'video' ? 'video' : 'image', payload: { token } });
   }
-  const text = buildAdText(schedule);
+  const text = buildAdText({ ...schedule, legal_text: legalText });
   if (!text) throw new Error('ads.empty_text');
   const published = await publishMaxMessage(
     {
@@ -264,14 +460,16 @@ export async function publishAdPublication(ctx, publication) {
   let pinnedUntil = null;
   let pinError = null;
   const pinMinutes = Number(schedule.pin_duration_minutes) || 0;
-  if (pinMinutes > 0) {
+  const pinUntilDate = schedule.pin_until ? new Date(schedule.pin_until) : null;
+  const hasPinUntil = pinUntilDate && !Number.isNaN(pinUntilDate.getTime()) && pinUntilDate.getTime() > Date.now();
+  if (pinMinutes > 0 || hasPinUntil) {
     try {
       await pinMaxMessage(
         { chatId: publication.max_chat_id, messageId: mid, notify: false },
         config.botToken,
         config.messagesUrl
       );
-      pinnedUntil = new Date(Date.now() + pinMinutes * 60_000);
+      pinnedUntil = hasPinUntil ? pinUntilDate : new Date(Date.now() + pinMinutes * 60_000);
     } catch (error) {
       pinError = `pin_failed: ${String(error?.message || error).slice(0, 300)}`;
     }

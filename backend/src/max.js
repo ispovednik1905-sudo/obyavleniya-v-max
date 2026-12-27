@@ -315,6 +315,99 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
   return attachmentToken;
 }
 
+export async function uploadVideo(buffer, filename, mimeType, token, uploadUrl, options = {}) {
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit, timeoutMs = 300_000 } = options;
+  if (!token) throw new Error('MAX_BOT_TOKEN is required');
+  if (!filename) throw new Error('Filename is required');
+  const prepareUrl = new URL(uploadUrl);
+  prepareUrl.searchParams.set('type', 'video');
+  const prepare = async () => {
+    await limiter('uploads');
+    const prepared = await fetchWithRetry(
+      prepareUrl,
+      { method: 'POST', headers: authHeader(token), timeoutMs: 30_000 },
+      3,
+      1000,
+      { fetchImpl }
+    );
+    if (!prepared.ok) {
+      const error = new Error(`MAX video upload preparation failed: ${prepared.status}`);
+      error.status = prepared.status;
+      throw withRetryAfter(error, prepared);
+    }
+    const data = await prepared.json();
+    if (!data?.url) throw new Error('MAX video upload preparation returned no URL');
+    return data;
+  };
+  const parseToken = async (response) => {
+    const text = await response.text().catch(() => '');
+    if (!text) return null;
+    try {
+      return extractUploadedToken(JSON.parse(text));
+    } catch {
+      return null;
+    }
+  };
+  try {
+    const prepared = await prepare();
+    let uploadedToken = prepared.token || null;
+    if (!uploadedToken) {
+      const total = buffer.length;
+      const chunkSize = 8 * 1024 * 1024;
+      let offset = 0;
+      while (offset < total) {
+        const end = Math.min(offset + chunkSize, total) - 1;
+        const chunk = buffer.subarray(offset, end + 1);
+        const response = await fetchWithRetry(
+          prepared.url,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Range': `bytes ${offset}-${end}/${total}`,
+              'Content-Type': 'application/octet-stream',
+            },
+            body: chunk,
+            timeoutMs,
+          },
+          2,
+          1000,
+          { fetchImpl }
+        );
+        if (!response.ok && response.status !== 206 && response.status !== 308) {
+          throw new Error(`MAX resumable video upload failed: ${response.status}`);
+        }
+        if (response.status !== 308) {
+          const parsed = await parseToken(response);
+          if (parsed) uploadedToken = parsed;
+        }
+        offset = end + 1;
+      }
+    }
+    if (!uploadedToken) throw new Error('MAX resumable video upload returned no token');
+    return uploadedToken;
+  } catch {
+    const prepared = await prepare();
+    const form = new FormData();
+    form.append('data', new Blob([buffer], { type: mimeType || 'video/mp4' }), filename);
+    const uploaded = await fetchWithRetry(
+      prepared.url,
+      { method: 'POST', body: form, timeoutMs },
+      3,
+      1000,
+      { fetchImpl }
+    );
+    if (!uploaded.ok) {
+      const error = new Error(`MAX video upload failed: ${uploaded.status}`);
+      error.status = uploaded.status;
+      throw error;
+    }
+    const parsed = await uploaded.json().catch(() => null);
+    const attachmentToken = extractUploadedToken(parsed) || prepared.token;
+    if (!attachmentToken) throw new Error('MAX video upload returned no token');
+    return attachmentToken;
+  }
+}
+
 export function extractUploadedToken(node, depth = 0) {
   if (depth > 6 || !node || typeof node !== 'object') return null;
   if (typeof node.token === 'string' && node.token.trim()) return node.token.trim();
