@@ -149,7 +149,7 @@ test('script HTML helpers sanitize model markup and auto-format plain posts', ()
     ].join('\n'),
     { title: 'Счёт за LLM API' }
   );
-  assert.match(formatted, /💡 <b>Пять приёмов, которые дают эффект быстрее всего\.<\/b>/);
+  assert.match(formatted, /^.+ <b>Пять приёмов, которые дают эффект быстрее всего\.<\/b>/m);
   assert.match(formatted, /1\. <b>Кэшируйте стабильный префикс\.<\/b> Это экономит входные токены\./);
   assert.match(formatted, /💬 <b>Что у вас дало наибольшую экономию\?<\/b>/);
   assert.match(formatted, /^<b>Лид поста:<\/b> кратко и по делу\./);

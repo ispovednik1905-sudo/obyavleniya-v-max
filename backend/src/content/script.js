@@ -42,17 +42,17 @@ const ORDINAL_LEAD_RE =
   /^(Первый|Вторая|Второй|Третье|Третий|Четвертый|Четвёртый|Пятый|Шестой|Седьмой|Восьмой|Девятый|Десятый|Важно|Главное|Итог|Вывод|Моё мнение|Мое мнение|Мнение|Совет|Правило)(?![А-Яа-яЁё])/i;
 const EMOJI_RULES = [
   [/чек-?лист|checklist|чеклист/i, '✅'],
-  [/приём|прием|способ|шаг|сдвиг|вывод|итог|идея|мысл/i, '💡'],
   [/стоимост|цен[аыуе]|счёт|счет|бюджет|токен|руб|₽|\$|деньг|экономи|маржа|оплат/i, '💰'],
-  [/ошибк|баг|риск|опасн|уязвим|проблем|слом|паден|инцидент|деград|таймаут/i, '⚠️'],
-  [/скорост|быстр|ускор|latency|p95|задержк/i, '⚡'],
-  [/код|вайбкод|разработ|ревью|фреймворк|багфикс|программ/i, '🛠️'],
-  [/rag|поиск|индекс|контекст|памят|данн|баз[аы]|хранилищ/i, '🗂️'],
-  [/модел|llm|нейросет|искусственн|\bии\b|\bai\b/i, '🤖'],
-  [/метрик|дашборд|аналитик|замер|мерить|измер|цифр|статистик/i, '📊'],
+  [/мерить|замер|измер|метрик|срез|выборк|дашборд|аналитик|цифр|статистик/i, '📊'],
+  [/каскад|роутинг|маршрут|ветк|инструмент|сервис|api|интеграц|пайплайн/i, '🧩'],
+  [/онлайн|офлайн|синхрон|асинхрон|скорост|быстр|ускор|latency|p95|задержк/i, '⚡'],
+  [/кэш|кеш|cache|памят|контекст|хранилищ|индекс|rag|поиск|данн|баз[аы]/i, '🗂️'],
+  [/план б|fallback|отказ|риск|опасн|ошибк|баг|уязвим|проблем|слом|паден|инцидент|деград|таймаут/i, '⚠️'],
+  [/ревью|чтение|код|вайбкод|разработ|фреймворк|багфикс|программ/i, '🛠️'],
+  [/постановк|требован|задач|собеседован|найм|кандидат|команд|люд|инженер|рекрут/i, '👥'],
+  [/приём|прием|способ|шаг|сдвиг|вывод|итог|идея|мысл/i, '💡'],
+  [/модел|llm|нейросет|искусственн|(?<![А-Яа-яЁё])ии(?![А-Яа-яЁё])|\bai\b/i, '🤖'],
   [/безопасн|приватн|защит|доступ|регулятор|прав/i, '🔒'],
-  [/команд|найм|собеседован|люд|инженер|кандидат|рекрут/i, '👥'],
-  [/инструмент|сервис|api|интеграц|пайплайн/i, '🧩'],
 ];
 
 export function escapeHtmlText(value) {
@@ -108,10 +108,13 @@ export function sanitizeContentHtml(input) {
   return out.trim();
 }
 
-function pickSemanticEmoji(text) {
-  const value = String(text ?? '').toLowerCase();
-  for (const [pattern, emoji] of EMOJI_RULES) {
-    if (pattern.test(value)) return emoji;
+function pickSemanticEmoji(text, fallback = '') {
+  for (const candidate of [text, fallback]) {
+    const value = String(candidate ?? '').toLowerCase();
+    if (!value) continue;
+    for (const [pattern, emoji] of EMOJI_RULES) {
+      if (pattern.test(value)) return emoji;
+    }
   }
   return '💡';
 }
@@ -159,7 +162,7 @@ function formatContentLine(line, { isLast = false, title = '' } = {}) {
   const emojiLead = EMOJI_LEAD_RE.exec(line);
   if (ORDINAL_LEAD_RE.test(line) || emojiLead) {
     const [lead, rest] = splitContentLead(line, 140);
-    const emoji = emojiLead ? emojiLead[1] : pickSemanticEmoji(`${lead} ${title}`);
+    const emoji = emojiLead ? emojiLead[1] : pickSemanticEmoji(lead, title);
     const leadText = emojiLead ? lead.replace(emojiLead[0], '').trim() : lead;
     if (rest) return `${emoji} <b>${escapeHtmlText(leadText)}</b> ${escapeHtmlText(rest)}`;
     return `${emoji} <b>${escapeHtmlText(leadText)}</b>`;
@@ -183,7 +186,7 @@ export function autoFormatContentText(text, { title = '' } = {}) {
     .map((block, index) => {
       if (isHeadingBlock(block, index, total)) {
         const existingEmoji = EMOJI_LEAD_RE.exec(block);
-        const emoji = existingEmoji ? existingEmoji[1] : pickSemanticEmoji(`${block} ${title}`);
+        const emoji = existingEmoji ? existingEmoji[1] : pickSemanticEmoji(block, title);
         const label = existingEmoji ? block.slice(existingEmoji[0].length).trim() : block;
         return `${emoji} <b>${escapeHtmlText(label)}</b>`;
       }
