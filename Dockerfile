@@ -7,8 +7,14 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl tzdata fontconfig fonts-dejavu-core ffmpeg \
+    && apt-get install -y --no-install-recommends ca-certificates curl tzdata fontconfig fonts-dejavu-core ffmpeg python3 python3-pip \
     && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --break-system-packages --no-cache-dir \
+      --index-url https://download.pytorch.org/whl/cpu \
+      --extra-index-url https://pypi.org/simple \
+      torch torchaudio \
+    && pip3 install --break-system-packages --no-cache-dir faster-whisper soundfile omegaconf
 
 ARG YT_DLP_VERSION=2026.12.12
 RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp_linux" -o /usr/local/bin/yt-dlp \

@@ -1245,6 +1245,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 value={settingsForm.videoSearchMode}
                 onChange={(event) => updateSettings('videoSearchMode', event.target.value)}
               >
+                <option value="all">{t('content.settings.videoSearchMode.all')}</option>
                 <option value="plusvibe">PlusVibe Web Search</option>
                 <option value="web">DuckDuckGo / веб-поиск</option>
                 <option value="sites">Фиксированные сайты</option>
@@ -1418,7 +1419,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                   const result = await testContentVideoSearch(token, {
                     channelId: activeChannel.id,
                     query: videoTestQuery,
-                    mode: settingsForm.videoSearchMode as 'plusvibe' | 'web' | 'sites',
+                    mode: settingsForm.videoSearchMode as 'all' | 'plusvibe' | 'web' | 'sites',
                     sites: settingsForm.videoSites,
                     whitelistOnly: settingsForm.videoWhitelistOnly,
                     whitelistSources: settingsForm.videoWhitelistSources,

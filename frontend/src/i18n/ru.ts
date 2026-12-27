@@ -451,6 +451,7 @@ export const ru: Record<string, string> = {
   'content.settings.videoPostsPerDay': 'Видео-постов в день (0–10)',
   'content.settings.videoSlots': 'Слоты видео (через запятую, HH:MM; пусто — равномерно)',
   'content.settings.videoSearchMode': 'Источник видео',
+  'content.settings.videoSearchMode.all': 'Все источники одновременно',
   'content.settings.videoSites': 'Сайты для режима «Фиксированные сайты» (по одному в строке)',
   'content.settings.videoResults': 'Результатов поиска на запрос',
   'content.settings.videoAttempts': 'Максимум попыток скачивания',

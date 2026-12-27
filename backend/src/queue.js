@@ -23,6 +23,7 @@ export const JOB_NAMES = {
   contentTick: 'content_tick',
   recurringTick: 'recurring_tick',
   adTick: 'ad_tick',
+  videoQueueTick: 'video_queue_tick',
 };
 
 export function createRedisConnection(config, options = {}) {
@@ -232,5 +233,10 @@ export async function scheduleRecurringJobs(queue) {
     'ad-tick',
     { every: 30_000 },
     { name: JOB_NAMES.adTick, data: {} }
+  );
+  await queue.upsertJobScheduler(
+    'video-queue-tick',
+    { every: 900_000 },
+    { name: JOB_NAMES.videoQueueTick, data: {} }
   );
 }

@@ -57,7 +57,7 @@ export function videoSettingsFromChannel(channel) {
   return {
     postsPerDay: int(channel?.video_posts_per_day, 1, 0, 10),
     slots,
-    searchMode: allowed(channel?.video_search_mode, ['plusvibe', 'web', 'sites'], 'plusvibe'),
+    searchMode: allowed(channel?.video_search_mode, ['all', 'plusvibe', 'web', 'sites'], 'all'),
     sites: normalizeDomainList(channel?.video_sites),
     searchResults: int(channel?.video_search_results, 5, 1, 20),
     maxAttempts: int(channel?.video_max_attempts, 3, 1, 10),
@@ -68,6 +68,15 @@ export function videoSettingsFromChannel(channel) {
     whitelistOnly: channel?.video_whitelist_only === true,
     whitelistSources: normalizeDomainList(channel?.video_whitelist_sources),
     fallbackCover: channel?.video_fallback_cover !== false,
+    requireSpeech: channel?.video_require_speech !== false,
+    minWords: int(channel?.video_min_words, 20, 1, 500),
+    relevanceThreshold: Math.max(
+      0,
+      Math.min(1, Number.isFinite(Number(channel?.video_relevance_threshold)) ? Number(channel.video_relevance_threshold) : 0.7)
+    ),
+    languageMode: allowed(channel?.video_language_mode, ['ru_or_translate', 'ru_only'], 'ru_or_translate'),
+    translateEnabled: channel?.video_translate_enabled !== false,
+    ttsEnabled: channel?.video_tts_enabled !== false,
   };
 }
 
@@ -179,27 +188,54 @@ async function plusvibeSearchPages(ctx, queries, settings) {
   return results;
 }
 
-async function searchPages(ctx, queries, settings) {
-  const mode = settings.searchMode;
-  if (mode === 'plusvibe') return plusvibeSearchPages(ctx, queries, settings);
-  const queriesToRun =
-    mode === 'sites' && settings.sites.length
-      ? settings.sites.slice(0, 5).map((site) => `site:${site} ${queries[0]}`)
-      : queries;
+async function webSearchPages(queries, limit) {
   const results = [];
   const seen = new Set();
-  for (const query of queriesToRun) {
-    const items = await duckDuckGoSearch(query, settings.searchResults).catch(() => []);
+  for (const query of queries) {
+    const items = await duckDuckGoSearch(query, limit).catch(() => []);
     for (const item of items) {
       if (seen.has(item.url)) continue;
       seen.add(item.url);
       results.push(item);
-      if (results.length >= settings.searchResults) break;
+      if (results.length >= limit) break;
     }
-    if (results.length >= settings.searchResults) break;
+    if (results.length >= limit) break;
   }
-  if (!results.length) return plusvibeSearchPages(ctx, queriesToRun, settings);
   return results;
+}
+
+async function searchPages(ctx, queries, settings) {
+  const mode = settings.searchMode;
+  if (mode === 'plusvibe') return plusvibeSearchPages(ctx, queries, settings);
+  const siteQueries =
+    settings.sites.length > 0 ? settings.sites.slice(0, 5).map((site) => `site:${site} ${queries[0]}`) : [];
+  if (mode === 'sites') {
+    const siteResults = await webSearchPages(siteQueries.length ? siteQueries : queries, settings.searchResults);
+    if (siteResults.length) return siteResults;
+    return plusvibeSearchPages(ctx, siteQueries.length ? siteQueries : queries, settings);
+  }
+  if (mode === 'web') {
+    const webResults = await webSearchPages(queries, settings.searchResults);
+    if (webResults.length) return webResults;
+    return plusvibeSearchPages(ctx, queries, settings);
+  }
+  const settled = await Promise.allSettled([
+    plusvibeSearchPages(ctx, queries, settings),
+    webSearchPages(queries, settings.searchResults),
+    siteQueries.length ? plusvibeSearchPages(ctx, siteQueries, settings) : Promise.resolve([]),
+  ]);
+  const merged = [];
+  const seen = new Set();
+  for (const item of settled) {
+    if (item.status !== 'fulfilled') continue;
+    for (const page of item.value || []) {
+      if (!page?.url || seen.has(page.url)) continue;
+      seen.add(page.url);
+      merged.push(page);
+      if (merged.length >= settings.searchResults * 2) break;
+    }
+  }
+  return merged;
 }
 
 export function buildVideoQueries(post) {

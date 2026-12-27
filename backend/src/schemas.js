@@ -332,7 +332,7 @@ const contentChannelProperties = {
     maxItems: 24,
     items: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
   },
-  videoSearchMode: { type: 'string', enum: ['plusvibe', 'web', 'sites'] },
+  videoSearchMode: { type: 'string', enum: ['all', 'plusvibe', 'web', 'sites'] },
   videoSites: { type: 'string', maxLength: 2000 },
   videoSearchResults: { type: 'integer', minimum: 1, maximum: 20 },
   videoMaxAttempts: { type: 'integer', minimum: 1, maximum: 10 },
@@ -343,6 +343,12 @@ const contentChannelProperties = {
   videoWhitelistOnly: { type: 'boolean' },
   videoWhitelistSources: { type: 'string', maxLength: 2000 },
   videoFallbackCover: { type: 'boolean' },
+  videoRequireSpeech: { type: 'boolean' },
+  videoMinWords: { type: 'integer', minimum: 1, maximum: 500 },
+  videoRelevanceThreshold: { type: 'number', minimum: 0, maximum: 1 },
+  videoLanguageMode: { type: 'string', enum: ['ru_or_translate', 'ru_only'] },
+  videoTranslateEnabled: { type: 'boolean' },
+  videoTtsEnabled: { type: 'boolean' },
 };
 
 export const contentChannelBodySchema = {

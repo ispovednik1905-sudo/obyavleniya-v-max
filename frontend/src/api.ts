@@ -310,7 +310,7 @@ export async function testContentVideoSearch(
   body: {
     channelId: number;
     query: string;
-    mode?: 'plusvibe' | 'web' | 'sites';
+    mode?: 'all' | 'plusvibe' | 'web' | 'sites';
     sites?: string;
     whitelistOnly?: boolean;
     whitelistSources?: string;
