@@ -691,21 +691,18 @@ async function generatePostCover(ctx, { channel, post, generated, history }) {
 }
 
 async function generateMediaForPost(ctx, { channel, post, generated }) {
-  if (post.ctype === 'screenshot') {
-    if (post.media_path) {
-      return {
-        path: post.media_path,
-        mimeType: post.media_mime,
-        width: post.media_width,
-        height: post.media_height,
-        kept: true,
-      };
-    }
-    return null;
+  if (post.ctype === 'screenshot' && post.media_path) {
+    return {
+      path: post.media_path,
+      mimeType: post.media_mime,
+      width: post.media_width,
+      height: post.media_height,
+      kept: true,
+    };
   }
   const storage = ctx.storage;
   if (!storage) throw new PlusVibeError('content.storage_missing', 500);
-  if (post.ctype === 'post') {
+  if (post.ctype === 'post' || post.ctype === 'screenshot') {
     const history = await loadImageHistory(ctx, post.channel_id, post.id);
     return generatePostCover(ctx, { channel, post, generated, history });
   }
@@ -1046,7 +1043,9 @@ export async function runContentRegenerateImage(ctx, { postId } = {}) {
   if (!post) return { skipped: 'missing' };
   if (post.status === 'cancelled') return { skipped: 'cancelled' };
   if (post.channel_enabled === false) return { skipped: 'channel_disabled' };
-  if (post.ctype !== 'post') throw new PlusVibeError('content.image_not_supported', 409);
+  const canGenerateImage =
+    post.ctype === 'post' || (post.ctype === 'screenshot' && !post.media_path);
+  if (!canGenerateImage) throw new PlusVibeError('content.image_not_supported', 409);
   if (post.status === 'generating' || post.status === 'sending') return { skipped: 'busy' };
   if (!String(post.text || '').trim()) throw new PlusVibeError('content.post_not_ready', 409);
   const previousStatus = post.status;
@@ -1162,6 +1161,26 @@ export async function contentTick(ctx) {
         level: 'error',
         code: 'publish_failed',
         params: { channelId: channel.id, postId: row.id, topic: row.topic, reason: 'stale' },
+      });
+    }
+    const staleGeneratingMinutes = Math.min(Number(channel.stale_after_minutes) || 120, 30);
+    const recoveredGenerating = await pool.query(
+      `UPDATE content_posts
+       SET status = 'planned', retry_at = NULL, error = 'content.stale_generating',
+           generation_attempts = generation_attempts + 1, updated_at = NOW()
+       WHERE channel_id = $1 AND status = 'generating'
+         AND updated_at < NOW() - ($2::double precision * INTERVAL '1 minute')
+       RETURNING id, topic`,
+      [channel.id, staleGeneratingMinutes]
+    );
+    for (const row of recoveredGenerating.rows) {
+      summary.recovered += 1;
+      await notify(pool, {
+        channelId: channel.id,
+        postId: row.id,
+        level: 'warning',
+        code: 'generation_failed',
+        params: { channelId: channel.id, postId: row.id, topic: row.topic, reason: 'stale_generating' },
       });
     }
     const dueGeneration = await pool.query(
