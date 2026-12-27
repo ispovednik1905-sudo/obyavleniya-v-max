@@ -8,12 +8,15 @@ import { uploadImage, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from 
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
 import {
+  autoFormatContentText,
+  hasContentHtml,
   hasForeignScript,
   normalizeCtype,
   normalizeGeneratedPost,
   normalizeTopic,
   parseRetryDelays,
   renderTemplate,
+  sanitizeContentHtml,
   scriptCheck,
 } from './script.js';
 import { renderSchemePng } from './scheme.js';
@@ -41,10 +44,14 @@ function escapeMaxHtml(value) {
 export function formatContentPostMessage(post) {
   const title = String(post?.title || '').trim();
   const text = String(post?.text || '').trim();
-  if (!title) return { text, format: '' };
+  if (!text) return { text: '', format: '' };
+  const bodyHtml = hasContentHtml(text)
+    ? sanitizeContentHtml(text)
+    : autoFormatContentText(text, { title });
+  const titleHtml = title ? `📌 <b>${escapeMaxHtml(title)}</b>\n\n` : '';
   return {
-    text: `📌 <b>${escapeMaxHtml(title)}</b>\n\n${escapeMaxHtml(text)}`,
-    format: 'html',
+    text: `${titleHtml}${bodyHtml}`,
+    format: titleHtml || hasContentHtml(bodyHtml) ? 'html' : '',
   };
 }
 const FEWSHOT_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fewshot');
@@ -1006,6 +1013,9 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
     if (!generated) throw new PlusVibeError('content.provider_empty_response', 502);
     if (hasForeignScript(generated.title)) {
       throw new PlusVibeError('content.script_failed', 422, 'foreign_script_title');
+    }
+    if (hasContentHtml(generated.text)) {
+      generated.text = sanitizeContentHtml(generated.text);
     }
     const check = scriptCheck(generated.text, post.stop_phrases);
     if (!check.ok) throw new PlusVibeError('content.script_failed', 422, check.reason);

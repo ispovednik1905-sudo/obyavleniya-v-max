@@ -24,8 +24,187 @@ export function hasForeignScript(value) {
   return FOREIGN_SCRIPT_PATTERN.test(String(value ?? ''));
 }
 
+const ALLOWED_HTML_TAGS = new Set([
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  's',
+  'code',
+  'pre',
+  'blockquote',
+  'mark',
+]);
+const ALLOWED_TAG_RE = /^<(\/?)\s*([a-zA-Z]+)(?:\s[^>]*)?\s*>$/;
+const EMOJI_LEAD_RE = /^([\p{Extended_Pictographic}](?:[\uFE0F\u200D\p{Extended_Pictographic}]*))\s*/u;
+const ORDINAL_LEAD_RE =
+  /^(Первый|Вторая|Второй|Третье|Третий|Четвертый|Четвёртый|Пятый|Шестой|Седьмой|Восьмой|Девятый|Десятый|Важно|Главное|Итог|Вывод|Моё мнение|Мое мнение|Мнение|Совет|Правило)\b/i;
+const EMOJI_RULES = [
+  [/чек-?лист|checklist|чеклист/i, '✅'],
+  [/приём|прием|способ|шаг|сдвиг|вывод|итог|идея|мысл/i, '💡'],
+  [/стоимост|цен[аыуе]|счёт|счет|бюджет|токен|руб|₽|\$|деньг|экономи|маржа|оплат/i, '💰'],
+  [/ошибк|баг|риск|опасн|уязвим|проблем|слом|паден|инцидент|деград|таймаут/i, '⚠️'],
+  [/скорост|быстр|ускор|latency|p95|задержк/i, '⚡'],
+  [/код|вайбкод|разработ|ревью|фреймворк|багфикс|программ/i, '🛠️'],
+  [/rag|поиск|индекс|контекст|памят|данн|баз[аы]|хранилищ/i, '🗂️'],
+  [/модел|llm|нейросет|искусственн|\bии\b|\bai\b/i, '🤖'],
+  [/метрик|дашборд|аналитик|замер|мерить|измер|цифр|статистик/i, '📊'],
+  [/безопасн|приватн|защит|доступ|регулятор|прав/i, '🔒'],
+  [/команд|найм|собеседован|люд|инженер|кандидат|рекрут/i, '👥'],
+  [/инструмент|сервис|api|интеграц|пайплайн/i, '🧩'],
+];
+
+export function escapeHtmlText(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function stripContentHtml(text) {
+  return String(text ?? '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?[a-zA-Z][^>]*>/g, '');
+}
+
+export function hasContentHtml(text) {
+  return /<\/?(?:b|strong|i|em|u|s|code|pre|blockquote|mark)\b/i.test(String(text ?? ''));
+}
+
+export function sanitizeContentHtml(input) {
+  const text = String(input ?? '').replace(/\r\n/g, '\n');
+  const stack = [];
+  let out = '';
+  let lastIndex = 0;
+  const tagRe = /<[^>]*>/g;
+  let match;
+  while ((match = tagRe.exec(text))) {
+    out += escapeHtmlText(text.slice(lastIndex, match.index));
+    const raw = match[0];
+    if (/^<br\s*\/?>$/i.test(raw)) {
+      out += '\n';
+    } else {
+      const parsed = ALLOWED_TAG_RE.exec(raw.trim());
+      const name = parsed ? parsed[2].toLowerCase() : '';
+      if (!parsed || !ALLOWED_HTML_TAGS.has(name)) {
+        out += escapeHtmlText(raw);
+      } else if (parsed[1] !== '/') {
+        stack.push(name);
+        out += `<${name}>`;
+      } else {
+        const index = stack.lastIndexOf(name);
+        if (index >= 0) {
+          while (stack.length - 1 > index) out += `</${stack.pop()}>`;
+          stack.pop();
+          out += `</${name}>`;
+        }
+      }
+    }
+    lastIndex = tagRe.lastIndex;
+  }
+  out += escapeHtmlText(text.slice(lastIndex));
+  while (stack.length) out += `</${stack.pop()}>`;
+  return out.trim();
+}
+
+function pickSemanticEmoji(text) {
+  const value = String(text ?? '').toLowerCase();
+  for (const [pattern, emoji] of EMOJI_RULES) {
+    if (pattern.test(value)) return emoji;
+  }
+  return '💡';
+}
+
+function splitContentLead(text, maxLead = 120) {
+  const sentence = new RegExp(`^([\\s\\S]{2,${maxLead}}?[.!?])\\s+([\\s\\S]+)$`, 'u').exec(text);
+  if (sentence) return [sentence[1].trim(), sentence[2].trim()];
+  const colon = /^([^:\n]{2,60}:)\s+([\s\S]+)$/u.exec(text);
+  if (colon) return [colon[1].trim(), colon[2].trim()];
+  const dash = /^([\s\S]{2,90}?[—–])\s+([\s\S]+)$/u.exec(text);
+  if (dash) return [dash[1].trim(), dash[2].trim()];
+  return [text.trim(), ''];
+}
+
+function isHeadingBlock(block, index, total) {
+  if (index === 0 || index === total - 1) return false;
+  const lines = block.split('\n').map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) return false;
+  const value = lines[0];
+  if (value.length > 100) return false;
+  if (/^\d+[.)]\s/.test(value) || /^[-•—–*]\s/.test(value)) return false;
+  if (/[?!]$/.test(value)) return false;
+  if (/\b(?:https?:\/\/|www\.)/i.test(value)) return false;
+  if ((value.match(/[.!?](?:\s|$)/g) || []).length > 1) return false;
+  if (value.endsWith(':') && value.length > 60) return false;
+  return true;
+}
+
+function formatContentLine(line, { isLast = false, title = '' } = {}) {
+  const numbered = /^(\d+[.)])\s+(.+)$/u.exec(line);
+  if (numbered) {
+    const [lead, rest] = splitContentLead(numbered[2], 120);
+    if (!rest) return `${numbered[1]} <b>${escapeHtmlText(lead)}</b>`;
+    return `${numbered[1]} <b>${escapeHtmlText(lead)}</b> ${escapeHtmlText(rest)}`;
+  }
+  const bullet = /^([-•—–*])\s+(.+)$/u.exec(line);
+  if (bullet) {
+    const [lead, rest] = splitContentLead(bullet[2], 120);
+    if (!rest) return `• <b>${escapeHtmlText(lead)}</b>`;
+    return `• <b>${escapeHtmlText(lead)}</b> ${escapeHtmlText(rest)}`;
+  }
+  if (isLast && /\?\s*$/u.test(line) && line.length <= 350) {
+    return `💬 <b>${escapeHtmlText(line)}</b>`;
+  }
+  const emojiLead = EMOJI_LEAD_RE.exec(line);
+  if (ORDINAL_LEAD_RE.test(line) || emojiLead) {
+    const [lead, rest] = splitContentLead(line, 140);
+    const emoji = emojiLead ? emojiLead[1] : pickSemanticEmoji(`${lead} ${title}`);
+    const leadText = emojiLead ? lead.replace(emojiLead[0], '').trim() : lead;
+    if (rest) return `${emoji} <b>${escapeHtmlText(leadText)}</b> ${escapeHtmlText(rest)}`;
+    return `${emoji} <b>${escapeHtmlText(leadText)}</b>`;
+  }
+  const colonLead = /^([^.:!?\n]{2,45}):\s+([\s\S]+)$/u.exec(line);
+  if (colonLead) {
+    return `<b>${escapeHtmlText(colonLead[1])}:</b> ${escapeHtmlText(colonLead[2])}`;
+  }
+  return escapeHtmlText(line);
+}
+
+export function autoFormatContentText(text, { title = '' } = {}) {
+  const normalized = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  if (!normalized) return '';
+  const blocks = normalized
+    .split(/\n\s*\n+/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  const total = blocks.length;
+  return blocks
+    .map((block, index) => {
+      if (isHeadingBlock(block, index, total)) {
+        const existingEmoji = EMOJI_LEAD_RE.exec(block);
+        const emoji = existingEmoji ? existingEmoji[1] : pickSemanticEmoji(`${block} ${title}`);
+        const label = existingEmoji ? block.slice(existingEmoji[0].length).trim() : block;
+        return `${emoji} <b>${escapeHtmlText(label)}</b>`;
+      }
+      const lines = block
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      return lines
+        .map((line) =>
+          formatContentLine(line, {
+            isLast: index === total - 1 && lines.length === 1,
+            title,
+          })
+        )
+        .join('\n');
+    })
+    .join('\n\n');
+}
+
 export function scriptCheck(text, stopPhrases = []) {
-  const value = String(text ?? '').trim();
+  const value = stripContentHtml(String(text ?? '').trim());
   if (value.length < MIN_TEXT_LENGTH) {
     return { ok: false, reason: `too_short:${value.length}` };
   }

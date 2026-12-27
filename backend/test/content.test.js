@@ -8,11 +8,14 @@ import {
   zonedTimeToUtc,
 } from '../src/content/scheduling.js';
 import {
+  autoFormatContentText,
   normalizeCtype,
   normalizeGeneratedPost,
   parseRetryDelays,
   renderTemplate,
+  sanitizeContentHtml,
   scriptCheck,
+  stripContentHtml,
 } from '../src/content/script.js';
 import { buildSchemeSvg, renderSchemePng } from '../src/content/scheme.js';
 import {
@@ -124,6 +127,37 @@ test('script helpers render templates, validate text and normalize fields', () =
     ctype: 'scheme',
   });
   assert.equal(normalizeGeneratedPost({ title: 'x' }, 'Тема', 'post'), null);
+});
+
+test('script HTML helpers sanitize model markup and auto-format plain posts', () => {
+  assert.equal(
+    sanitizeContentHtml('<b>Жирный</b><script>alert(1)</script> & <i onclick="x">курсив'),
+    '<b>Жирный</b>&lt;script&gt;alert(1)&lt;/script&gt; &amp; <i>курсив</i>'
+  );
+  assert.equal(sanitizeContentHtml('<b>строка<br/>вторая'), '<b>строка\nвторая</b>');
+  const formatted = autoFormatContentText(
+    [
+      'Лид поста: кратко и по делу.',
+      '',
+      'Пять приёмов, которые дают эффект быстрее всего.',
+      '',
+      '1. Кэшируйте стабильный префикс. Это экономит входные токены.',
+      '',
+      '2. Ограничьте выход. Короткий формат дешевле.',
+      '',
+      'Что у вас дало наибольшую экономию?',
+    ].join('\n'),
+    { title: 'Счёт за LLM API' }
+  );
+  assert.match(formatted, /💡 <b>Пять приёмов, которые дают эффект быстрее всего\.<\/b>/);
+  assert.match(formatted, /1\. <b>Кэшируйте стабильный префикс\.<\/b> Это экономит входные токены\./);
+  assert.match(formatted, /💬 <b>Что у вас дало наибольшую экономию\?<\/b>/);
+  assert.match(formatted, /^<b>Лид поста:<\/b> кратко и по делу\./);
+  assert.equal(
+    scriptCheck(`<b>${'а'.repeat(500)}</b>`).ok,
+    true
+  );
+  assert.equal(stripContentHtml('<b>Текст</b>'), 'Текст');
 });
 
 test('scheme SVG escapes text and PNG renderer returns an image', async () => {
