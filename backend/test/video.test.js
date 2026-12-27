@@ -10,7 +10,7 @@ import {
 test('video settings normalize defaults and overrides', () => {
   const defaults = videoSettingsFromChannel({});
   assert.equal(defaults.postsPerDay, 1);
-  assert.equal(defaults.searchMode, 'plusvibe');
+  assert.equal(defaults.searchMode, 'all');
   assert.equal(defaults.processMode, 'transcode');
   assert.equal(defaults.attributionMode, 'auto');
   assert.equal(defaults.fallbackCover, true);

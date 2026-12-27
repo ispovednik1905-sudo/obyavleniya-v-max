@@ -6,7 +6,8 @@ import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { uploadImage, uploadVideo, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from '../max.js';
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
-import { appendVideoAttribution, findVideoForPost, videoSettingsFromChannel } from './video.js';
+import { appendVideoAttribution, videoSettingsFromChannel } from './video.js';
+import { consumeQueuedVideo } from './video-first.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
 import {
   autoFormatContentText,
@@ -1049,6 +1050,17 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
   if (post.status === 'generating' || post.status === 'sending') return { skipped: 'busy' };
   if (post.status === 'sent' && !republish) return { skipped: 'already_sent' };
   const previousStatus = post.status;
+  let queuedVideo = null;
+  if (post.ctype === 'video') {
+    queuedVideo = await consumeQueuedVideo(ctx, post);
+    if (!queuedVideo) {
+      await pool.query(
+        `UPDATE content_posts SET ctype = 'post', video_meta = $2::jsonb, updated_at = NOW() WHERE id = $1`,
+        [post.id, JSON.stringify({ fallback: true, reason: 'no_video_queued' })]
+      );
+      post.ctype = 'post';
+    }
+  }
   await pool.query(
     `UPDATE content_posts SET status = 'generating', error = NULL, updated_at = NOW() WHERE id = $1`,
     [postId]
@@ -1056,11 +1068,15 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
   try {
     const client = providerClient(ctx);
     const model = effectiveModel(post, 'text_model', ctx.config.plusvibeTextModel);
-    const userText = renderTemplate(post.post_user_template, {
-      topic: post.topic,
+    let userText = renderTemplate(post.post_user_template, {
+      topic: queuedVideo ? queuedVideo.title || post.topic : post.topic,
       ctype: post.ctype,
       manifest_note: post.is_manifest ? post.manifest_note : '',
     });
+    if (queuedVideo) {
+      const videoText = String(queuedVideo.transcript_ru || queuedVideo.transcript || '').slice(0, 2400);
+      userText += `\n\nМатериал для поста — видео.\nНазвание видео: ${queuedVideo.title || ''}\nСодержание/транскрипт: ${videoText}\nНапиши пост на основе этого видео: заголовок и текст должны точно соответствовать его содержанию, без выдуманных фактов.`;
+    }
     const result = await client.chatJson({
       model,
       messages: [
@@ -1089,33 +1105,16 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
     const check = scriptCheck(generated.text, post.stop_phrases);
     if (!check.ok) throw new PlusVibeError('content.script_failed', 422, check.reason);
     let media;
-    if (post.ctype === 'video') {
-      let videoResult = null;
-      try {
-        videoResult = await findVideoForPost(ctx, { channel: post, post, generated });
-      } catch (error) {
-        videoResult = { fallback: true, reason: String(error?.message || error).slice(0, 200) };
-      }
-      if (videoResult?.media) {
-        media = videoResult.media;
-        generated.videoMeta = videoResult.meta || {};
-        if (videoResult.attribution) {
-          generated.text = appendVideoAttribution(generated.text, videoResult.attribution);
-        }
-      } else {
-        generated.videoMeta = {
-          fallback: true,
-          reason: videoResult?.reason || 'video_not_found',
-          searchedAt: new Date().toISOString(),
-        };
-        media = await generateMediaForPost(ctx, {
-          channel: post,
-          post: { ...post, ctype: 'post' },
-          generated,
-        });
-        if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
-        if (media?.imageText !== undefined) generated.imageText = media.imageText;
-        if (media?.imageMeta) generated.imageMeta = media.imageMeta;
+    if (queuedVideo) {
+      media = {
+        path: queuedVideo.media_path,
+        mimeType: queuedVideo.media_mime || 'video/mp4',
+        width: queuedVideo.media_width || null,
+        height: queuedVideo.media_height || null,
+      };
+      generated.videoMeta = queuedVideo.video_meta && typeof queuedVideo.video_meta === 'object' ? queuedVideo.video_meta : {};
+      if (generated.videoMeta.attributionText) {
+        generated.text = appendVideoAttribution(generated.text, generated.videoMeta.attributionText);
       }
     } else {
       media = await generateMediaForPost(ctx, {

@@ -21,6 +21,7 @@ import { isValidTimezone } from '../content/scheduling.js';
 import { normalizeSlots, publishRecurringNow } from '../recurring.js';
 import { refreshRecurringLink } from '../link-preview.js';
 import { testVideoSearch } from '../content/video.js';
+import { analyzeUrlForChannel, searchQueueVideo } from '../content/video-first.js';
 import {
   loadChannel,
   loadPost,
@@ -84,6 +85,12 @@ const CHANNEL_FIELD_MAP = {
   videoWhitelistOnly: 'video_whitelist_only',
   videoWhitelistSources: 'video_whitelist_sources',
   videoFallbackCover: 'video_fallback_cover',
+  videoRequireSpeech: 'video_require_speech',
+  videoMinWords: 'video_min_words',
+  videoRelevanceThreshold: 'video_relevance_threshold',
+  videoLanguageMode: 'video_language_mode',
+  videoTranslateEnabled: 'video_translate_enabled',
+  videoTtsEnabled: 'video_tts_enabled',
 };
 
 function channelResponse(row) {
@@ -142,6 +149,12 @@ function channelResponse(row) {
     videoWhitelistOnly: Boolean(row.video_whitelist_only),
     videoWhitelistSources: row.video_whitelist_sources || '',
     videoFallbackCover: row.video_fallback_cover !== false,
+    videoRequireSpeech: row.video_require_speech !== false,
+    videoMinWords: Number(row.video_min_words ?? 20),
+    videoRelevanceThreshold: Number(row.video_relevance_threshold ?? 0.7),
+    videoLanguageMode: row.video_language_mode || 'ru_or_translate',
+    videoTranslateEnabled: row.video_translate_enabled !== false,
+    videoTtsEnabled: row.video_tts_enabled !== false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -357,6 +370,12 @@ export function registerContentRoutes(app, ctx) {
     add('video_whitelist_only', pick('videoWhitelistOnly', base.video_whitelist_only ?? false));
     add('video_whitelist_sources', pick('videoWhitelistSources', base.video_whitelist_sources || ''));
     add('video_fallback_cover', pick('videoFallbackCover', base.video_fallback_cover ?? true));
+    add('video_require_speech', pick('videoRequireSpeech', base.video_require_speech ?? true));
+    add('video_min_words', pick('videoMinWords', base.video_min_words ?? 20));
+    add('video_relevance_threshold', pick('videoRelevanceThreshold', base.video_relevance_threshold ?? 0.7));
+    add('video_language_mode', pick('videoLanguageMode', base.video_language_mode || 'ru_or_translate'));
+    add('video_translate_enabled', pick('videoTranslateEnabled', base.video_translate_enabled ?? true));
+    add('video_tts_enabled', pick('videoTtsEnabled', base.video_tts_enabled ?? true));
     try {
       const placeholders = values.map((_, index) => `$${index + 1}`).join(', ');
       const result = await pool.query(
@@ -459,6 +478,29 @@ export function registerContentRoutes(app, ctx) {
     if (body.results !== undefined) overrides.searchResults = Number(body.results) || 5;
     const result = await testVideoSearch(ctx, { channel, query, overrides });
     return result;
+  });
+
+  app.post('/api/admin/content/video/analyze', async (request) => {
+    await admin(request);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const channelId = Number(body.channelId);
+    const url = String(body.url || '').trim();
+    if (!Number.isInteger(channelId) || channelId <= 0) throw appErrors.validationField('channelId', 'channelId is required');
+    if (!url) throw appErrors.validationField('url', 'url is required');
+    const channel = await loadChannel(pool, channelId);
+    if (!channel) throw appErrors.contentChannelNotFound();
+    return analyzeUrlForChannel(ctx, { channel, url });
+  });
+
+  app.post('/api/admin/content/video/queue/search', async (request) => {
+    await admin(request);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const channelId = Number(body.channelId);
+    if (!Number.isInteger(channelId) || channelId <= 0) throw appErrors.validationField('channelId', 'channelId is required');
+    const channel = await loadChannel(pool, channelId);
+    if (!channel) throw appErrors.contentChannelNotFound();
+    const result = await searchQueueVideo(ctx, channel);
+    return result.ok ? { ok: true, item: { id: Number(result.item.id), title: result.item.title, relevanceScore: Number(result.item.relevance_score), translated: Boolean(result.item.translated), language: result.item.language } } : result;
   });
 
   app.post('/api/admin/content/channels/:id/check-provider', async (request) => {
