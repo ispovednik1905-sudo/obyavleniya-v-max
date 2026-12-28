@@ -14,6 +14,8 @@ import {
   publishContentPost,
   regenerateContentImage,
   regenerateContentPost,
+  analyzeContentVideo,
+  searchContentVideoQueue,
   testContentVideoSearch,
   updateContentChannel,
   updateContentPost,
@@ -87,6 +89,12 @@ type SettingsForm = {
   videoWhitelistOnly: boolean;
   videoWhitelistSources: string;
   videoFallbackCover: boolean;
+  videoRequireSpeech: boolean;
+  videoMinWords: string;
+  videoRelevanceThreshold: string;
+  videoLanguageMode: string;
+  videoTranslateEnabled: boolean;
+  videoTtsEnabled: boolean;
 };
 
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -160,6 +168,12 @@ function channelToForm(channel: ContentChannel): SettingsForm {
     videoWhitelistOnly: Boolean(channel.videoWhitelistOnly),
     videoWhitelistSources: channel.videoWhitelistSources || '',
     videoFallbackCover: channel.videoFallbackCover !== false,
+    videoRequireSpeech: channel.videoRequireSpeech !== false,
+    videoMinWords: String(channel.videoMinWords ?? 20),
+    videoRelevanceThreshold: String(channel.videoRelevanceThreshold ?? 0.7),
+    videoLanguageMode: channel.videoLanguageMode || 'ru_or_translate',
+    videoTranslateEnabled: channel.videoTranslateEnabled !== false,
+    videoTtsEnabled: channel.videoTtsEnabled !== false,
   };
 }
 
@@ -230,6 +244,12 @@ function formToPatch(form: SettingsForm) {
     videoWhitelistOnly: form.videoWhitelistOnly,
     videoWhitelistSources: form.videoWhitelistSources,
     videoFallbackCover: form.videoFallbackCover,
+    videoRequireSpeech: form.videoRequireSpeech,
+    videoMinWords: Number(form.videoMinWords),
+    videoRelevanceThreshold: Number(form.videoRelevanceThreshold),
+    videoLanguageMode: form.videoLanguageMode,
+    videoTranslateEnabled: form.videoTranslateEnabled,
+    videoTtsEnabled: form.videoTtsEnabled,
   };
 }
 
@@ -296,6 +316,11 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
     }[];
     errors: { url: string; error: string }[];
   } | null>(null);
+  const [videoAnalyzeUrl, setVideoAnalyzeUrl] = useState('');
+  const [videoAnalyzeBusy, setVideoAnalyzeBusy] = useState(false);
+  const [videoAnalyzeResult, setVideoAnalyzeResult] = useState<Record<string, unknown> | null>(null);
+  const [videoQueueBusy, setVideoQueueBusy] = useState(false);
+  const [videoQueueResult, setVideoQueueResult] = useState<Record<string, unknown> | null>(null);
   const [formTopic, setFormTopic] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formText, setFormText] = useState('');
@@ -1400,6 +1425,118 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
               </span>
             </label>
           </div>
+          <div className="content-grid">
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.videoRequireSpeech}
+                onChange={(event) => updateSettings('videoRequireSpeech', event.target.checked)}
+              />
+              {t('content.settings.videoRequireSpeech')}
+            </label>
+            <label>
+              {t('content.settings.videoMinWords')}
+              <input
+                type="number"
+                min={1}
+                value={settingsForm.videoMinWords}
+                onChange={(event) => updateSettings('videoMinWords', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoRelevanceThreshold')}
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settingsForm.videoRelevanceThreshold}
+                onChange={(event) => updateSettings('videoRelevanceThreshold', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('content.settings.videoLanguageMode')}
+              <select
+                value={settingsForm.videoLanguageMode}
+                onChange={(event) => updateSettings('videoLanguageMode', event.target.value)}
+              >
+                <option value="ru_or_translate">{t('content.settings.videoLanguage.ru_or_translate')}</option>
+                <option value="ru_only">{t('content.settings.videoLanguage.ru_only')}</option>
+              </select>
+            </label>
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.videoTranslateEnabled}
+                onChange={(event) => updateSettings('videoTranslateEnabled', event.target.checked)}
+              />
+              {t('content.settings.videoTranslateEnabled')}
+            </label>
+            <label className="check compact">
+              <input
+                type="checkbox"
+                checked={settingsForm.videoTtsEnabled}
+                onChange={(event) => updateSettings('videoTtsEnabled', event.target.checked)}
+              />
+              {t('content.settings.videoTtsEnabled')}
+            </label>
+          </div>
+          <div className="content-plan-row">
+            <label>
+              {t('content.settings.videoAnalyzeUrl')}
+              <input
+                value={videoAnalyzeUrl}
+                onChange={(event) => setVideoAnalyzeUrl(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={videoAnalyzeBusy || !videoAnalyzeUrl.trim()}
+              onClick={async () => {
+                if (!activeChannel) return;
+                setVideoAnalyzeBusy(true);
+                try {
+                  const result = await analyzeContentVideo(token, {
+                    channelId: activeChannel.id,
+                    url: videoAnalyzeUrl.trim(),
+                  });
+                  setVideoAnalyzeResult(result);
+                } catch (cause) {
+                  toastError(localizeError(cause, 'errors.default'));
+                } finally {
+                  setVideoAnalyzeBusy(false);
+                }
+              }}
+            >
+              {videoAnalyzeBusy ? t('content.settings.videoAnalyzing') : t('content.settings.videoAnalyze')}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={videoQueueBusy}
+              onClick={async () => {
+                if (!activeChannel) return;
+                setVideoQueueBusy(true);
+                try {
+                  const result = await searchContentVideoQueue(token, activeChannel.id);
+                  setVideoQueueResult(result);
+                } catch (cause) {
+                  toastError(localizeError(cause, 'errors.default'));
+                } finally {
+                  setVideoQueueBusy(false);
+                }
+              }}
+            >
+              {videoQueueBusy ? t('content.settings.videoQueueSearching') : t('content.settings.videoQueueSearch')}
+            </button>
+          </div>
+          {videoAnalyzeResult ? (
+            <pre className="ads-preview">{JSON.stringify(videoAnalyzeResult, null, 2).slice(0, 4000)}</pre>
+          ) : null}
+          {videoQueueResult ? (
+            <pre className="ads-preview">{JSON.stringify(videoQueueResult, null, 2).slice(0, 2000)}</pre>
+          ) : null}
           <div className="content-plan-row">
             <label>
               {t('content.settings.videoTestQuery')}

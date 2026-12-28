@@ -28,7 +28,23 @@ const KNOWN_STOCK_HOSTS = [
   'coverr.co',
 ];
 const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
+const BLOCKED_PREVIEW_HOSTS = [
+  'gettyimages.com',
+  'istockphoto.com',
+  'shutterstock.com',
+  'alamy.com',
+  'dreamstime.com',
+  'depositphotos.com',
+  '123rf.com',
+  'vecteezy.com',
+  'storyblocks.com',
+];
 const USER_AGENT = 'Mozilla/5.0 (compatible; MaxContentBot/1.0)';
+
+function isBlockedPreviewHost(host) {
+  const value = String(host || '').toLowerCase();
+  return BLOCKED_PREVIEW_HOSTS.some((blocked) => value === blocked || value.endsWith(`.${blocked}`));
+}
 
 function normalizeDomainList(value) {
   const raw = Array.isArray(value)
@@ -228,10 +244,10 @@ async function searchPages(ctx, queries, settings) {
     `site:dzen.ru/video ${baseQuery}`,
   ];
   const settled = await Promise.allSettled([
+    ...platformQueries.map((query) => plusvibeSearchPages(ctx, [query], { ...settings, searchResults: 1 })),
+    siteQueries.length ? plusvibeSearchPages(ctx, siteQueries, settings) : Promise.resolve([]),
     plusvibeSearchPages(ctx, queries, settings),
     webSearchPages(queries, settings.searchResults),
-    siteQueries.length ? plusvibeSearchPages(ctx, siteQueries, settings) : Promise.resolve([]),
-    ...platformQueries.map((query) => plusvibeSearchPages(ctx, [query], { ...settings, searchResults: 1 })),
   ]);
   const merged = [];
   const seen = new Set();
@@ -293,13 +309,15 @@ async function collectVideoCandidates(ctx, queries, settings) {
   const pages = await searchPages(ctx, queries, settings);
   const candidates = [];
   const errors = [];
-  for (const page of pages.slice(0, 5)) {
+  for (const page of pages.slice(0, 8)) {
     if (candidates.length >= settings.searchResults) break;
+    if (isBlockedPreviewHost(hostOf(page.url))) continue;
     try {
       const fetched = await fetchPage(page.url);
       const urls = fetched.directVideo ? [page.url] : fetched.urls;
       for (const videoUrl of urls) {
         if (!isWhitelisted(videoUrl, settings) && !isWhitelisted(page.url, settings)) continue;
+        if (isBlockedPreviewHost(hostOf(videoUrl))) continue;
         const meta = candidateMetadata({ ...page, title: page.title || fetched.title }, videoUrl);
         if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
         if (candidates.length >= settings.searchResults) break;

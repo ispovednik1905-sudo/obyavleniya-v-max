@@ -337,6 +337,26 @@ export async function testContentVideoSearch(
   });
 }
 
+export async function analyzeContentVideo(
+  token: string | null,
+  body: { channelId: number; url: string }
+): Promise<Record<string, unknown>> {
+  return adminRequest(token, '/admin/content/video/analyze', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function searchContentVideoQueue(
+  token: string | null,
+  channelId: number
+): Promise<Record<string, unknown>> {
+  return adminRequest(token, '/admin/content/video/queue/search', {
+    method: 'POST',
+    body: JSON.stringify({ channelId }),
+  });
+}
+
 export async function checkContentProvider(
   token: string | null,
   channelId: number
