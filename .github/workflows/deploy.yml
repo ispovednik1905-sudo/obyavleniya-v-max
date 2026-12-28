@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   actions: read
+  packages: read
 
 concurrency:
   group: deploy-production
@@ -55,12 +56,14 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
         run: |
           ssh -i "$HOME/.ssh/deploy_key" \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "set -e; cd /opt/obyavleniya-max; git fetch origin main; git merge-base --is-ancestor '$IMAGE_TAG' origin/main; git checkout -f '$IMAGE_TAG'; sed -i \"s/^IMAGE_TAG=.*/IMAGE_TAG=$IMAGE_TAG/\" .env; IMAGE_TAG='$IMAGE_TAG' docker compose build; IMAGE_TAG='$IMAGE_TAG' docker compose stop api worker || true; IMAGE_TAG='$IMAGE_TAG' docker compose --profile tools run --rm migrate; IMAGE_TAG='$IMAGE_TAG' docker compose up -d --build; for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1:3001/api/ready; then exit 0; fi; sleep 2; done; echo 'readiness check failed' >&2; exit 1"
+            "set -e; cd /opt/obyavleniya-max; git fetch origin main; git merge-base --is-ancestor '$IMAGE_TAG' origin/main; git checkout -f '$IMAGE_TAG'; sed -i \"s/^IMAGE_TAG=.*/IMAGE_TAG=$IMAGE_TAG/\" .env; echo '$GHCR_TOKEN' | docker login ghcr.io -u '$GHCR_ACTOR' --password-stdin; docker pull ghcr.io/ispovednik1905-sudo/obyavleniya-v-max:$IMAGE_TAG; docker tag ghcr.io/ispovednik1905-sudo/obyavleniya-v-max:$IMAGE_TAG obyavleniya-max-api:$IMAGE_TAG; docker tag ghcr.io/ispovednik1905-sudo/obyavleniya-v-max:$IMAGE_TAG obyavleniya-max-worker:$IMAGE_TAG; IMAGE_TAG='$IMAGE_TAG' docker compose stop api worker || true; IMAGE_TAG='$IMAGE_TAG' docker compose --profile tools run --rm migrate; IMAGE_TAG='$IMAGE_TAG' docker compose up -d; for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1:3001/api/ready; then exit 0; fi; sleep 2; done; echo 'readiness check failed' >&2; exit 1"
 
       - name: Upload static files
         env:

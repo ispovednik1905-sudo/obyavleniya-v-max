@@ -57,10 +57,6 @@ services:
   migrate:
     profiles: ["tools"]
     image: obyavleniya-max-api:${IMAGE_TAG:-latest}
-    build:
-      context: .
-      dockerfile: Dockerfile
-    pull_policy: build
     command: ["npm", "run", "migrate", "-w", "backend"]
     env_file:
       - .env
