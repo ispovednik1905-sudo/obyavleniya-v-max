@@ -52,9 +52,23 @@ heavyQueue.on('error', (error) => {
   console.error('Heavy queue error:', error?.message || error);
 });
 
-await scheduleHeavyJobs(heavyQueue).catch((error) => {
-  console.error('Could not schedule heavy jobs:', error?.message || error);
-});
+const scheduleAttempts = 3;
+let scheduled = false;
+for (let attempt = 1; attempt <= scheduleAttempts && !scheduled; attempt += 1) {
+  try {
+    await scheduleHeavyJobs(heavyQueue);
+    scheduled = true;
+  } catch (error) {
+    console.error(
+      `Could not schedule heavy jobs (attempt ${attempt}/${scheduleAttempts}): ${error?.message || error}`
+    );
+    if (attempt < scheduleAttempts) await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+  }
+}
+if (!scheduled) {
+  console.error('Compressor worker could not schedule heavy jobs; exiting for restart');
+  process.exit(1);
+}
 
 let shuttingDown = false;
 async function shutdown(signal) {

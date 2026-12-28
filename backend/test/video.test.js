@@ -46,10 +46,20 @@ test('compression plan uses 85-90% budget and auto height', () => {
   assert.ok(short.budgetBytes >= maxBytes * 0.85 && short.budgetBytes <= maxBytes * 0.9);
   assert.equal(short.height, 1080);
   assert.ok(short.videoKbps > 1000);
+  assert.equal(short.totalKbps, short.videoKbps + short.audioKbps);
+  assert.ok(short.totalKbps <= short.budgetKbps);
   const long = computeCompressionPlan(4914, { maxBytes });
   assert.ok(long.budgetBytes >= maxBytes * 0.85 && long.budgetBytes <= maxBytes * 0.9);
   assert.equal(long.height, 360);
   assert.ok(long.videoKbps >= 250 && long.videoKbps <= 400);
+  assert.equal(long.totalKbps, long.videoKbps + long.audioKbps);
+  assert.ok(long.totalKbps <= long.budgetKbps);
+  for (const duration of [13000, 28800]) {
+    const edge = computeCompressionPlan(duration, { maxBytes });
+    assert.equal(edge.totalKbps, edge.videoKbps + edge.audioKbps);
+    assert.ok(edge.totalKbps <= edge.budgetKbps, `budget exceeded for ${duration}s`);
+    assert.ok(edge.videoKbps >= 16);
+  }
   const clip = computeCompressionPlan(4914, { maxBytes, maxSeconds: 120 });
   assert.equal(clip.durationSec, 120);
   assert.equal(clip.height, 1080);
