@@ -411,7 +411,10 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       }
       await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tempPath, { mode: 0o600 }));
     } else {
-      const downloaded = await downloadYtDlp(candidate.videoUrl, ytdlpDir, { maxFilesize: '250M' });
+      const downloaded = await downloadYtDlp(candidate.videoUrl, ytdlpDir, {
+        maxFilesize: '250M',
+        maxDuration: settings.maxSeconds,
+      });
       sourcePath = downloaded.filePath;
       const downloadedExt = path.extname(downloaded.filePath).slice(1).toLowerCase();
       ext = VIDEO_EXTENSIONS.has(downloadedExt) ? downloadedExt : 'mp4';
