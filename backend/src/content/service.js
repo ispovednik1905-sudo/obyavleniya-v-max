@@ -910,7 +910,7 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
       config.botToken,
       config.messagesUrl,
       hasVideo
-        ? { retryDelays: [5000, 10000, 20000, 30000, 60000, 60000, 60000] }
+        ? { retryDelays: [10000, 20000, 30000, 60000, 60000, 90000, 90000, 120000, 120000, 120000] }
         : undefined
     );
     const mid = published.mid;
