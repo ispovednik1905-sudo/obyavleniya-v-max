@@ -273,7 +273,7 @@ async function searchPages(ctx, queries, settings) {
     return remember(await withTimeout(plusvibeSearchPages(ctx, queries.slice(0, 2), settings), 15_000, []));
   }
   const baseQuery = queries[0] || '';
-  const platformQueries = [`site:rutube.ru ${baseQuery}`, `site:vk.com/video ${baseQuery}`];
+  const platformQueries = [`site:rutube.ru/video ${baseQuery}`, `site:vk.com/video ${baseQuery}`];
   const settled = await Promise.allSettled([
     ...platformQueries.map((query) =>
       withTimeout(plusvibeSearchPages(ctx, [query], { ...settings, searchResults: 1 }), 10_000, [])
@@ -348,7 +348,20 @@ async function collectVideoCandidates(ctx, queries, settings) {
   let probeCount = 0;
   for (const page of pages.slice(0, 6)) {
     if (candidates.length >= settings.searchResults) break;
-    if (isBlockedPreviewHost(hostOf(page.url))) continue;
+    const host = hostOf(page.url);
+    if (isBlockedPreviewHost(host)) continue;
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') continue;
+    const pathname = (() => {
+      try {
+        return new URL(page.url).pathname;
+      } catch {
+        return '';
+      }
+    })();
+    if ((host === 'rutube.ru' || host.endsWith('.rutube.ru')) && !pathname.startsWith('/video/')) continue;
+    if ((host === 'vk.com' || host === 'vk.ru' || host.endsWith('.vk.com')) && !pathname.includes('/video')) continue;
+    if (host.endsWith('pexels.com') && !pathname.includes('/video')) continue;
+    if (host.endsWith('pixabay.com') && !pathname.includes('/videos')) continue;
     try {
       const fetched = await fetchPage(page.url);
       const urls = fetched.directVideo ? [page.url] : fetched.urls;
