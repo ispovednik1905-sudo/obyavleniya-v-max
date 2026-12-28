@@ -46,6 +46,19 @@ function isBlockedPreviewHost(host) {
   return BLOCKED_PREVIEW_HOSTS.some((blocked) => value === blocked || value.endsWith(`.${blocked}`));
 }
 
+const searchCache = new Map();
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function withTimeout(promise, ms, fallback) {
+  let timer;
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function normalizeDomainList(value) {
   const raw = Array.isArray(value)
     ? value
@@ -141,7 +154,7 @@ function extractVideoUrls(html, baseUrl) {
   return found.slice(0, 20);
 }
 
-async function fetchPage(url, timeoutMs = 12_000) {
+async function fetchPage(url, timeoutMs = 8_000) {
   const response = await fetchWithRetry(
     url,
     { headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,video/*,*/*' }, timeoutMs },
@@ -222,32 +235,54 @@ async function webSearchPages(queries, limit) {
 
 async function searchPages(ctx, queries, settings) {
   const mode = settings.searchMode;
-  if (mode === 'plusvibe') return plusvibeSearchPages(ctx, queries, settings);
+  const cacheKey = JSON.stringify({
+    mode,
+    queries,
+    results: settings.searchResults,
+    sites: settings.sites,
+  });
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.at + SEARCH_CACHE_TTL_MS > Date.now()) return cached.value;
+  const remember = (value) => {
+    searchCache.set(cacheKey, { at: Date.now(), value });
+    if (searchCache.size > 100) {
+      const oldest = [...searchCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (oldest) searchCache.delete(oldest[0]);
+    }
+    return value;
+  };
+  if (mode === 'plusvibe') {
+    return remember(await withTimeout(plusvibeSearchPages(ctx, queries.slice(0, 2), settings), 15_000, []));
+  }
   const siteQueries =
-    settings.sites.length > 0 ? settings.sites.slice(0, 5).map((site) => `site:${site} ${queries[0]}`) : [];
+    settings.sites.length > 0 ? settings.sites.slice(0, 3).map((site) => `site:${site} ${queries[0]}`) : [];
   if (mode === 'sites') {
-    const siteResults = await webSearchPages(siteQueries.length ? siteQueries : queries, settings.searchResults);
-    if (siteResults.length) return siteResults;
-    return plusvibeSearchPages(ctx, siteQueries.length ? siteQueries : queries, settings);
+    const siteResults = await withTimeout(
+      webSearchPages(siteQueries.length ? siteQueries : queries.slice(0, 2), settings.searchResults),
+      12_000,
+      []
+    );
+    if (siteResults.length) return remember(siteResults);
+    return remember(
+      await withTimeout(plusvibeSearchPages(ctx, siteQueries.length ? siteQueries : queries.slice(0, 2), settings), 15_000, [])
+    );
   }
   if (mode === 'web') {
-    const webResults = await webSearchPages(queries, settings.searchResults);
-    if (webResults.length) return webResults;
-    return plusvibeSearchPages(ctx, queries, settings);
+    const webResults = await withTimeout(webSearchPages(queries.slice(0, 2), settings.searchResults), 12_000, []);
+    if (webResults.length) return remember(webResults);
+    return remember(await withTimeout(plusvibeSearchPages(ctx, queries.slice(0, 2), settings), 15_000, []));
   }
   const baseQuery = queries[0] || '';
-  const platformQueries = [
-    `site:rutube.ru ${baseQuery}`,
-    `site:vk.com/video ${baseQuery}`,
-    `site:pexels.com/video ${baseQuery}`,
-    `site:pixabay.com/videos ${baseQuery}`,
-    `site:dzen.ru/video ${baseQuery}`,
-  ];
+  const platformQueries = [`site:rutube.ru ${baseQuery}`, `site:vk.com/video ${baseQuery}`];
   const settled = await Promise.allSettled([
-    ...platformQueries.map((query) => plusvibeSearchPages(ctx, [query], { ...settings, searchResults: 1 })),
-    siteQueries.length ? plusvibeSearchPages(ctx, siteQueries, settings) : Promise.resolve([]),
-    plusvibeSearchPages(ctx, queries, settings),
-    webSearchPages(queries, settings.searchResults),
+    ...platformQueries.map((query) =>
+      withTimeout(plusvibeSearchPages(ctx, [query], { ...settings, searchResults: 1 }), 10_000, [])
+    ),
+    siteQueries.length
+      ? withTimeout(plusvibeSearchPages(ctx, siteQueries, settings), 10_000, [])
+      : Promise.resolve([]),
+    withTimeout(plusvibeSearchPages(ctx, queries.slice(0, 2), settings), 12_000, []),
+    withTimeout(webSearchPages(queries.slice(0, 2), settings.searchResults), 10_000, []),
   ]);
   const merged = [];
   const seen = new Set();
@@ -257,10 +292,10 @@ async function searchPages(ctx, queries, settings) {
       if (!page?.url || seen.has(page.url)) continue;
       seen.add(page.url);
       merged.push(page);
-      if (merged.length >= settings.searchResults * 2) break;
+      if (merged.length >= Math.max(6, settings.searchResults)) break;
     }
   }
-  return merged;
+  return remember(merged);
 }
 
 export function buildVideoQueries(post) {
@@ -301,6 +336,7 @@ function probeAllowed(probe, settings) {
   if (!probe || probe.isLive) return false;
   if (probe.duration !== null) {
     if (probe.duration < settings.minSeconds) return false;
+    if (settings.maxSeconds > 0 && probe.duration > settings.maxSeconds) return false;
   }
   return true;
 }
@@ -309,7 +345,8 @@ async function collectVideoCandidates(ctx, queries, settings) {
   const pages = await searchPages(ctx, queries, settings);
   const candidates = [];
   const errors = [];
-  for (const page of pages.slice(0, 8)) {
+  let probeCount = 0;
+  for (const page of pages.slice(0, 6)) {
     if (candidates.length >= settings.searchResults) break;
     if (isBlockedPreviewHost(hostOf(page.url))) continue;
     try {
@@ -322,8 +359,9 @@ async function collectVideoCandidates(ctx, queries, settings) {
         if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
         if (candidates.length >= settings.searchResults) break;
       }
-      if (!urls.length && candidates.length < settings.searchResults) {
-        const probe = await probeYtDlp(page.url);
+      if (!urls.length && candidates.length < settings.searchResults && probeCount < 2) {
+        probeCount += 1;
+        const probe = await probeYtDlp(page.url, { timeoutMs: 12_000 });
         if (probeAllowed(probe, settings) && (isWhitelisted(page.url, settings) || !settings.whitelistOnly)) {
           const meta = candidateMetadata({ ...page, title: page.title || probe.title }, page.url, probe);
           if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
