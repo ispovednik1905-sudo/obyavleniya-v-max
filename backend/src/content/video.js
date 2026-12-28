@@ -106,6 +106,8 @@ export function videoSettingsFromChannel(channel) {
     languageMode: allowed(channel?.video_language_mode, ['ru_or_translate', 'ru_only'], 'ru_or_translate'),
     translateEnabled: channel?.video_translate_enabled !== false,
     ttsEnabled: channel?.video_tts_enabled !== false,
+    downloadMode: allowed(channel?.video_download_mode, ['clip', 'full'], 'clip'),
+    transcribeSeconds: int(channel?.video_transcribe_seconds, 40, 5, 1800),
   };
 }
 
@@ -464,7 +466,54 @@ async function transcodeVideo(inputPath, outputPath, maxSeconds) {
     '+faststart',
     outputPath
   );
-  await execFileAsync('ffmpeg', args, { timeout: 300_000, maxBuffer: 10 * 1024 * 1024 });
+  await execFileAsync('ffmpeg', args, { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 });
+}
+
+async function compressVideoToLimit(inputPath, outputPath, { duration, maxSeconds = 0, maxBytes = MAX_VIDEO_BYTES }) {
+  const durationSec = Math.max(1, Number(duration) || 60);
+  const audioKbps = 64;
+  let videoKbps = Math.max(100, Math.floor(((maxBytes * 8) / durationSec / 1000) * 0.9) - audioKbps);
+  let height = durationSec > 3600 ? 360 : durationSec > 1800 ? 480 : durationSec > 900 ? 720 : 1080;
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const args = ['-y', '-i', inputPath];
+    if (maxSeconds > 0) args.push('-t', String(maxSeconds));
+    args.push(
+      '-vf',
+      `scale=-2:${height}`,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-b:v',
+      `${videoKbps}k`,
+      '-maxrate',
+      `${videoKbps}k`,
+      '-bufsize',
+      `${videoKbps * 2}k`,
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      `${audioKbps}k`,
+      '-movflags',
+      '+faststart',
+      outputPath
+    );
+    try {
+      await execFileAsync('ffmpeg', args, { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 });
+      const stat = await fsp.stat(outputPath);
+      if (stat.size <= maxBytes) return { size: stat.size, videoKbps, height };
+      lastError = new Error(`compressed_too_large:${stat.size}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await fsp.rm(outputPath, { force: true }).catch(() => {});
+    videoKbps = Math.max(80, Math.floor(videoKbps * 0.7));
+    height = Math.max(360, Math.min(height, 480));
+  }
+  throw lastError || new Error('video_compress_failed');
 }
 
 export async function downloadVideoCandidate(ctx, channel, candidate, settings) {
@@ -501,9 +550,11 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       }
       await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(tempPath, { mode: 0o600 }));
     } else {
+      const fullMode = settings.downloadMode === 'full';
       const downloaded = await downloadYtDlp(candidate.videoUrl, ytdlpDir, {
-        maxFilesize: '250M',
-        maxDuration: settings.maxSeconds,
+        maxFilesize: fullMode ? '2G' : '250M',
+        maxDuration: fullMode ? 0 : settings.maxSeconds,
+        timeoutMs: fullMode ? 1_800_000 : 240_000,
       });
       sourcePath = downloaded.filePath;
       const downloadedExt = path.extname(downloaded.filePath).slice(1).toLowerCase();
@@ -515,13 +566,22 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
     if (probe.duration !== null && probe.duration < settings.minSeconds) {
       return { skipped: true, reason: 'too_short' };
     }
-    const durationLimit = settings.maxSeconds > 0 && probe.duration && probe.duration > settings.maxSeconds;
+    const fullMode = settings.downloadMode === 'full';
+    const durationLimit = !fullMode && settings.maxSeconds > 0 && probe.duration && probe.duration > settings.maxSeconds;
     const needTranscode = ext !== 'mp4' || stat.size > MAX_VIDEO_BYTES || durationLimit;
     if (needTranscode) {
       if (settings.processMode === 'fallback') return { fallback: true, reason: 'process_mode' };
       if (settings.processMode === 'skip') return { skipped: true, reason: 'format_or_size' };
       finalPath = path.join(storage.mediaDirectory, `${crypto.randomUUID()}.mp4`);
-      await transcodeVideo(sourcePath, finalPath, durationLimit ? settings.maxSeconds : 0);
+      if (fullMode) {
+        await compressVideoToLimit(sourcePath, finalPath, {
+          duration: probe.duration || 60,
+          maxSeconds: 0,
+          maxBytes: MAX_VIDEO_BYTES,
+        });
+      } else {
+        await transcodeVideo(sourcePath, finalPath, durationLimit ? settings.maxSeconds : 0);
+      }
       stat = await fsp.stat(finalPath);
       if (stat.size > MAX_VIDEO_BYTES) {
         return settings.fallbackCover ? { fallback: true, reason: 'too_large' } : { skipped: true, reason: 'too_large' };
@@ -549,6 +609,7 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       attributionText: '',
       durationSeconds: probe.duration || null,
       extractor: ytdlpMeta?.extractor || candidate.extractor || '',
+      fullMode: settings.downloadMode === 'full',
       fallback: false,
       searchedAt: new Date().toISOString(),
     };

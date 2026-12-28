@@ -873,6 +873,7 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
   );
   try {
     const attachments = [];
+    const hasVideo = String(post.media_mime || '').startsWith('video/');
     if (post.media_path) {
       if (!isPathInside(config.mediaDirectory, post.media_path)) {
         throw new Error('content.media_outside_storage');
@@ -887,7 +888,7 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
             post.media_mime || 'video/mp4',
             config.botToken,
             config.uploadUrl,
-            { timeoutMs: 300_000 }
+            { timeoutMs: 900_000 }
           )
         : await uploadImage(
             buffer,
@@ -907,7 +908,10 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
         format: message.format,
       },
       config.botToken,
-      config.messagesUrl
+      config.messagesUrl,
+      hasVideo
+        ? { retryDelays: [5000, 10000, 20000, 30000, 60000, 60000, 60000] }
+        : undefined
     );
     const mid = published.mid;
     if (!mid) throw new Error('content.max_message_id_missing');

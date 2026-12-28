@@ -91,6 +91,8 @@ const CHANNEL_FIELD_MAP = {
   videoLanguageMode: 'video_language_mode',
   videoTranslateEnabled: 'video_translate_enabled',
   videoTtsEnabled: 'video_tts_enabled',
+  videoDownloadMode: 'video_download_mode',
+  videoTranscribeSeconds: 'video_transcribe_seconds',
 };
 
 function channelResponse(row) {
@@ -155,6 +157,8 @@ function channelResponse(row) {
     videoLanguageMode: row.video_language_mode || 'ru_or_translate',
     videoTranslateEnabled: row.video_translate_enabled !== false,
     videoTtsEnabled: row.video_tts_enabled !== false,
+    videoDownloadMode: row.video_download_mode || 'clip',
+    videoTranscribeSeconds: Number(row.video_transcribe_seconds ?? 40),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -376,6 +380,8 @@ export function registerContentRoutes(app, ctx) {
     add('video_language_mode', pick('videoLanguageMode', base.video_language_mode || 'ru_or_translate'));
     add('video_translate_enabled', pick('videoTranslateEnabled', base.video_translate_enabled ?? true));
     add('video_tts_enabled', pick('videoTtsEnabled', base.video_tts_enabled ?? true));
+    add('video_download_mode', pick('videoDownloadMode', base.video_download_mode || 'clip'));
+    add('video_transcribe_seconds', pick('videoTranscribeSeconds', base.video_transcribe_seconds ?? 40));
     try {
       const placeholders = values.map((_, index) => `$${index + 1}`).join(', ');
       const result = await pool.query(
