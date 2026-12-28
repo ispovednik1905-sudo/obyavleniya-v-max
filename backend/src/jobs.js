@@ -38,7 +38,6 @@ import {
 } from './content/service.js';
 import { recurringTick } from './recurring.js';
 import { adTick } from './content/ads.js';
-import { videoQueueTick } from './content/video-first.js';
 
 async function recordSyncLog(pool, entry) {
   await pool.query(
@@ -1060,6 +1059,5 @@ export function createJobHandlers(ctx) {
     [JOB_NAMES.contentTick]: () => contentTick(ctx),
     [JOB_NAMES.recurringTick]: () => recurringTick(ctx),
     [JOB_NAMES.adTick]: () => adTick(ctx),
-    [JOB_NAMES.videoQueueTick]: () => videoQueueTick(ctx),
   };
 }

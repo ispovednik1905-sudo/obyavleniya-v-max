@@ -1,0 +1,78 @@
+import { Worker } from 'bullmq';
+import { loadConfig } from './config.js';
+import { createPool } from './db.js';
+import { createMediaStorage } from './upload.js';
+import { videoQueueTick } from './content/video-first.js';
+import {
+  HEAVY_QUEUE_NAME,
+  JOB_NAMES,
+  computeRetryDelay,
+  createHeavyQueue,
+  createRedisConnection,
+  scheduleHeavyJobs,
+} from './queue.js';
+
+const config = loadConfig();
+if (!config.redisUrl) throw new Error('REDIS_URL is required');
+
+const pool = createPool(config);
+const storage = createMediaStorage({ config });
+const queueConnection = createRedisConnection(config);
+const workerConnection = createRedisConnection(config);
+const heavyQueue = createHeavyQueue(queueConnection);
+const ctx = { pool, config, storage };
+
+const handlers = {
+  [JOB_NAMES.videoQueueTick]: () => videoQueueTick(ctx),
+};
+
+const worker = new Worker(
+  HEAVY_QUEUE_NAME,
+  async (job) => {
+    const handler = handlers[job.name];
+    if (!handler) throw new Error(`Unknown heavy job type: ${job.name}`);
+    return handler(job);
+  },
+  {
+    connection: workerConnection,
+    concurrency: 1,
+    settings: {
+      backoffStrategy: (attemptsMade, _type, error) => computeRetryDelay(attemptsMade, error),
+    },
+  }
+);
+
+worker.on('failed', (job, error) => {
+  console.error(`Heavy job ${job?.name || 'unknown'}#${job?.id || ''} failed: ${error?.message || error}`);
+});
+worker.on('error', (error) => {
+  console.error('Compressor worker error:', error?.message || error);
+});
+heavyQueue.on('error', (error) => {
+  console.error('Heavy queue error:', error?.message || error);
+});
+
+await scheduleHeavyJobs(heavyQueue).catch((error) => {
+  console.error('Could not schedule heavy jobs:', error?.message || error);
+});
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Compressor worker received ${signal}, shutting down`);
+  try {
+    await worker.close();
+    await heavyQueue.close();
+    await queueConnection.quit();
+    await workerConnection.quit();
+    await pool.end();
+  } finally {
+    process.exit(0);
+  }
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+console.log(`Compressor worker started for queue ${HEAVY_QUEUE_NAME}`);

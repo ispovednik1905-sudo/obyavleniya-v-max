@@ -469,48 +469,178 @@ async function transcodeVideo(inputPath, outputPath, maxSeconds) {
   await execFileAsync('ffmpeg', args, { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 });
 }
 
-async function compressVideoToLimit(inputPath, outputPath, { duration, maxSeconds = 0, maxBytes = MAX_VIDEO_BYTES }) {
-  const durationSec = Math.max(1, Number(duration) || 60);
-  const audioKbps = 64;
-  let videoKbps = Math.max(100, Math.floor(((maxBytes * 8) / durationSec / 1000) * 0.9) - audioKbps);
-  let height = durationSec > 3600 ? 360 : durationSec > 1800 ? 480 : durationSec > 900 ? 720 : 1080;
-  let lastError = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const args = ['-y', '-i', inputPath];
-    if (maxSeconds > 0) args.push('-t', String(maxSeconds));
-    args.push(
-      '-vf',
-      `scale=-2:${height}`,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-b:v',
-      `${videoKbps}k`,
-      '-maxrate',
-      `${videoKbps}k`,
-      '-bufsize',
-      `${videoKbps * 2}k`,
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      `${audioKbps}k`,
-      '-movflags',
-      '+faststart',
-      outputPath
-    );
+export function computeCompressionPlan(
+  duration,
+  { maxBytes = MAX_VIDEO_BYTES, maxSeconds = 0, audioKbps = 64, budgetRatio = 0.87 } = {}
+) {
+  const rawDuration = Math.max(1, Number(duration) || 60);
+  const durationSec = maxSeconds > 0 ? Math.min(rawDuration, Number(maxSeconds)) : rawDuration;
+  const budgetBytes = Math.floor(maxBytes * budgetRatio);
+  const totalKbps = Math.floor((budgetBytes * 8) / durationSec / 1000);
+  const videoKbps = Math.max(100, totalKbps - audioKbps);
+  const height = durationSec > 3600 ? 360 : durationSec > 1800 ? 480 : durationSec > 900 ? 720 : 1080;
+  return { durationSec, budgetBytes, totalKbps, videoKbps, audioKbps, height };
+}
+
+let nvencCheck = null;
+async function hasNvenc() {
+  if (process.env.VIDEO_NVENC === '0') return false;
+  if (process.env.VIDEO_NVENC === '1') return true;
+  if (nvencCheck) return nvencCheck;
+  nvencCheck = (async () => {
     try {
-      await execFileAsync('ffmpeg', args, { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 });
+      await execFileAsync('nvidia-smi', ['-L'], { timeout: 3000 });
+      const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-encoders'], {
+        timeout: 15_000,
+        maxBuffer: 2 * 1024 * 1024,
+      });
+      return /\bh264_nvenc\b/.test(stdout || '');
+    } catch {
+      return false;
+    }
+  })();
+  return nvencCheck;
+}
+
+async function cleanupPassLogs(passlog) {
+  const dir = path.dirname(passlog);
+  const base = path.basename(passlog);
+  const files = await fsp.readdir(dir).catch(() => []);
+  for (const name of files) {
+    if (name.startsWith(base)) await fsp.rm(path.join(dir, name), { force: true }).catch(() => {});
+  }
+}
+
+async function compressVideoToLimit(
+  inputPath,
+  outputPath,
+  { duration, maxSeconds = 0, maxBytes = MAX_VIDEO_BYTES, sourceBytes = null }
+) {
+  const plan = computeCompressionPlan(duration, { maxBytes, maxSeconds });
+  const startedAt = Date.now();
+  let videoKbps = plan.videoKbps;
+  let height = plan.height;
+  let passes = 0;
+  let lastError = null;
+  const resultBase = {
+    sourceBytes: sourceBytes ?? null,
+    targetBytes: maxBytes,
+    budgetBytes: plan.budgetBytes,
+    audioKbps: plan.audioKbps,
+    totalKbps: plan.totalKbps,
+  };
+  const inputArgs = ['-y', '-i', inputPath];
+  if (maxSeconds > 0) inputArgs.push('-t', String(maxSeconds));
+  if (await hasNvenc()) {
+    try {
+      const nvencArgs = [
+        ...inputArgs,
+        '-vf',
+        `scale=-2:${height}`,
+        '-c:v',
+        'h264_nvenc',
+        '-preset',
+        'p4',
+        '-b:v',
+        `${videoKbps}k`,
+        '-maxrate',
+        `${videoKbps}k`,
+        '-bufsize',
+        `${videoKbps * 2}k`,
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        `${plan.audioKbps}k`,
+        '-movflags',
+        '+faststart',
+        outputPath,
+      ];
+      await execFileAsync('ffmpeg', nvencArgs, { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 });
       const stat = await fsp.stat(outputPath);
-      if (stat.size <= maxBytes) return { size: stat.size, videoKbps, height };
-      lastError = new Error(`compressed_too_large:${stat.size}`);
+      if (stat.size <= maxBytes) {
+        return {
+          ...resultBase,
+          size: stat.size,
+          videoKbps,
+          height,
+          passes: 1,
+          codec: 'h264_nvenc',
+          durationMs: Date.now() - startedAt,
+        };
+      }
+      lastError = new Error(`nvenc_compressed_too_large:${stat.size}`);
     } catch (error) {
       lastError = error;
     }
     await fsp.rm(outputPath, { force: true }).catch(() => {});
-    videoKbps = Math.max(80, Math.floor(videoKbps * 0.7));
+  }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const passlog = path.join(path.dirname(outputPath), `ffmpeg-pass-${crypto.randomUUID()}`);
+    try {
+      const videoArgs = [
+        '-vf',
+        `scale=-2:${height}`,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-b:v',
+        `${videoKbps}k`,
+        '-maxrate',
+        `${videoKbps}k`,
+        '-bufsize',
+        `${videoKbps * 2}k`,
+        '-pix_fmt',
+        'yuv420p',
+      ];
+      await execFileAsync(
+        'ffmpeg',
+        [...inputArgs, ...videoArgs, '-pass', '1', '-passlogfile', passlog, '-an', '-f', 'null', '/dev/null'],
+        { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      passes += 1;
+      await execFileAsync(
+        'ffmpeg',
+        [
+          ...inputArgs,
+          ...videoArgs,
+          '-pass',
+          '2',
+          '-passlogfile',
+          passlog,
+          '-c:a',
+          'aac',
+          '-b:a',
+          `${plan.audioKbps}k`,
+          '-movflags',
+          '+faststart',
+          outputPath,
+        ],
+        { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      passes += 1;
+      const stat = await fsp.stat(outputPath);
+      if (stat.size <= maxBytes) {
+        return {
+          ...resultBase,
+          size: stat.size,
+          videoKbps,
+          height,
+          passes,
+          codec: 'libx264',
+          durationMs: Date.now() - startedAt,
+        };
+      }
+      lastError = new Error(`compressed_too_large:${stat.size}`);
+    } catch (error) {
+      lastError = error;
+    } finally {
+      await cleanupPassLogs(passlog);
+    }
+    await fsp.rm(outputPath, { force: true }).catch(() => {});
+    videoKbps = Math.max(80, Math.floor(videoKbps * 0.85));
     height = Math.max(360, Math.min(height, 480));
   }
   throw lastError || new Error('video_compress_failed');
@@ -529,6 +659,7 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
   let sourcePath = tempPath;
   let ext;
   let ytdlpMeta = null;
+  let compressionMeta = null;
   const directVideo = /\.(mp4|webm|mov|mkv)(\?|#|$)/i.test(candidate.videoUrl) && !candidate.ytdlp;
   try {
     if (directVideo) {
@@ -569,15 +700,17 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
     const fullMode = settings.downloadMode === 'full';
     const durationLimit = !fullMode && settings.maxSeconds > 0 && probe.duration && probe.duration > settings.maxSeconds;
     const needTranscode = ext !== 'mp4' || stat.size > MAX_VIDEO_BYTES || durationLimit;
+    const sourceSize = stat.size;
     if (needTranscode) {
       if (settings.processMode === 'fallback') return { fallback: true, reason: 'process_mode' };
       if (settings.processMode === 'skip') return { skipped: true, reason: 'format_or_size' };
       finalPath = path.join(storage.mediaDirectory, `${crypto.randomUUID()}.mp4`);
       if (fullMode) {
-        await compressVideoToLimit(sourcePath, finalPath, {
+        compressionMeta = await compressVideoToLimit(sourcePath, finalPath, {
           duration: probe.duration || 60,
           maxSeconds: 0,
           maxBytes: MAX_VIDEO_BYTES,
+          sourceBytes: sourceSize,
         });
       } else {
         await transcodeVideo(sourcePath, finalPath, durationLimit ? settings.maxSeconds : 0);
@@ -594,6 +727,20 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
         await fsp.copyFile(sourcePath, finalPath);
         await fsp.rm(sourcePath, { force: true });
       });
+      if (fullMode) {
+        compressionMeta = {
+          sourceBytes: sourceSize,
+          targetBytes: MAX_VIDEO_BYTES,
+          budgetBytes: computeCompressionPlan(probe.duration || 60).budgetBytes,
+          size: stat.size,
+          videoKbps: null,
+          audioKbps: null,
+          height: probe.height || null,
+          passes: 0,
+          codec: 'copy',
+          durationMs: 0,
+        };
+      }
     }
     if (!isPathInside(storage.mediaDirectory, finalPath)) throw new Error('video_outside_storage');
     const site = candidate.site || hostOf(candidate.videoUrl);
@@ -610,6 +757,7 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       durationSeconds: probe.duration || null,
       extractor: ytdlpMeta?.extractor || candidate.extractor || '',
       fullMode: settings.downloadMode === 'full',
+      compression: compressionMeta,
       fallback: false,
       searchedAt: new Date().toISOString(),
     };

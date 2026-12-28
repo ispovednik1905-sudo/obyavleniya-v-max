@@ -124,6 +124,30 @@ services:
       migrate:
         condition: service_completed_successfully
         required: false
+    mem_limit: 1024m
+    logging: *default-logging
+
+  compressor:
+    image: obyavleniya-max-worker:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "backend/src/compress-worker.js"]
+    env_file:
+      - .env
+    environment: *backend-environment
+    volumes:
+      - ./data/media:/data/media
+      - modelsdata:/app/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+        required: false
     mem_limit: 2048m
     logging: *default-logging
 

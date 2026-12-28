@@ -2,6 +2,7 @@ import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 
 export const QUEUE_NAME = 'obyavleniya-max';
+export const HEAVY_QUEUE_NAME = 'obyavleniya-max-heavy';
 
 export const JOB_NAMES = {
   publishListing: 'publish_listing',
@@ -24,6 +25,7 @@ export const JOB_NAMES = {
   recurringTick: 'recurring_tick',
   adTick: 'ad_tick',
   videoQueueTick: 'video_queue_tick',
+  compressVideo: 'compress_video',
 };
 
 export function createRedisConnection(config, options = {}) {
@@ -43,6 +45,17 @@ export function computeRetryDelay(attemptsMade, error) {
       ? Math.min(retryAfterSeconds * 1000, 3_600_000)
       : 0;
   return Math.max(base, retryAfterMs);
+}
+
+export function createHeavyQueue(connection) {
+  return new Queue(HEAVY_QUEUE_NAME, {
+    connection,
+    defaultJobOptions: {
+      attempts: 1,
+      removeOnComplete: 500,
+      removeOnFail: 1000,
+    },
+  });
 }
 
 export function createQueue(connection) {
@@ -198,7 +211,18 @@ export async function enqueueContentPublish(queue, { postId, republish = false, 
   );
 }
 
+export async function scheduleHeavyJobs(queue) {
+  await queue.upsertJobScheduler(
+    'video-queue-tick',
+    { every: 900_000 },
+    { name: JOB_NAMES.videoQueueTick, data: {} }
+  );
+}
+
 export async function scheduleRecurringJobs(queue) {
+  if (typeof queue.removeJobScheduler === 'function') {
+    await queue.removeJobScheduler('video-queue-tick').catch(() => {});
+  }
   await queue.upsertJobScheduler(
     'cleanup-media-hourly',
     { pattern: '0 * * * *' },
@@ -233,10 +257,5 @@ export async function scheduleRecurringJobs(queue) {
     'ad-tick',
     { every: 30_000 },
     { name: JOB_NAMES.adTick, data: {} }
-  );
-  await queue.upsertJobScheduler(
-    'video-queue-tick',
-    { every: 900_000 },
-    { name: JOB_NAMES.videoQueueTick, data: {} }
   );
 }
