@@ -67,7 +67,7 @@ export async function probeYtDlp(url, options = {}) {
 }
 
 export async function downloadYtDlp(url, destinationDirectory, options = {}) {
-  const { timeoutMs = 240_000, maxFilesize = '250M' } = options;
+  const { timeoutMs = 240_000, maxFilesize = '250M', maxDuration = 0 } = options;
   await fs.mkdir(destinationDirectory, { recursive: true });
   const outputTemplate = path.join(destinationDirectory, 'video.%(ext)s');
   const args = [
@@ -83,6 +83,9 @@ export async function downloadYtDlp(url, destinationDirectory, options = {}) {
     '3',
     '--max-filesize',
     String(maxFilesize),
+    ...(Number(maxDuration) > 0
+      ? ['--match-filter', `!is_live & duration <= ${Math.round(Number(maxDuration))}`]
+      : []),
     '--format',
     'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',
     '--merge-output-format',
