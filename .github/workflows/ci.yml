@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -72,13 +71,6 @@ jobs:
 
       - name: Validate Docker image
         run: docker build --tag obyavleniya-max-ci:${GITHUB_SHA} .
-
-      - name: Push Docker image to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker tag obyavleniya-max-ci:${GITHUB_SHA} ghcr.io/ispovednik1905-sudo/obyavleniya-v-max:${GITHUB_SHA}
-          docker push ghcr.io/ispovednik1905-sudo/obyavleniya-v-max:${GITHUB_SHA}
 
       - name: Upload frontend build
         uses: actions/upload-artifact@v4
