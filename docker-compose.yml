@@ -129,9 +129,6 @@ services:
 
   compressor:
     image: obyavleniya-max-worker:${IMAGE_TAG:-latest}
-    build:
-      context: .
-      dockerfile: Dockerfile
     restart: unless-stopped
     command: ["node", "backend/src/compress-worker.js"]
     env_file:
