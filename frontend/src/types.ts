@@ -232,6 +232,12 @@ export type ContentChannel = {
   videoWhitelistOnly: boolean;
   videoWhitelistSources: string;
   videoFallbackCover: boolean;
+  videoRequireSpeech: boolean;
+  videoMinWords: number;
+  videoRelevanceThreshold: number;
+  videoLanguageMode: string;
+  videoTranslateEnabled: boolean;
+  videoTtsEnabled: boolean;
   createdAt: string;
   updatedAt: string;
 };
