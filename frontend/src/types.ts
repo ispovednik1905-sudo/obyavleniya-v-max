@@ -238,6 +238,8 @@ export type ContentChannel = {
   videoLanguageMode: string;
   videoTranslateEnabled: boolean;
   videoTtsEnabled: boolean;
+  videoDownloadMode: 'clip' | 'full';
+  videoTranscribeSeconds: number;
   createdAt: string;
   updatedAt: string;
 };

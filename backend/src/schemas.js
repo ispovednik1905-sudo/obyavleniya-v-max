@@ -349,6 +349,8 @@ const contentChannelProperties = {
   videoLanguageMode: { type: 'string', enum: ['ru_or_translate', 'ru_only'] },
   videoTranslateEnabled: { type: 'boolean' },
   videoTtsEnabled: { type: 'boolean' },
+  videoDownloadMode: { type: 'string', enum: ['clip', 'full'] },
+  videoTranscribeSeconds: { type: 'integer', minimum: 5, maximum: 1800 },
 };
 
 export const contentChannelBodySchema = {

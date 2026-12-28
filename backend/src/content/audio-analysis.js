@@ -206,7 +206,7 @@ export async function analyzeVideoSpeech(ctx, { filePath, channel, workDir, sett
   const wavPath = path.join(workDir, 'speech.wav');
   let transcript;
   try {
-    await extractWav(filePath, wavPath);
+    await extractWav(filePath, wavPath, Number(settings?.transcribeSeconds) || 40);
     transcript = await transcribeAudio(wavPath);
   } catch (error) {
     return { ok: false, reason: String(error?.message || error).slice(0, 200), audio };

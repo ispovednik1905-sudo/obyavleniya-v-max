@@ -95,6 +95,8 @@ type SettingsForm = {
   videoLanguageMode: string;
   videoTranslateEnabled: boolean;
   videoTtsEnabled: boolean;
+  videoDownloadMode: 'clip' | 'full';
+  videoTranscribeSeconds: string;
 };
 
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -174,6 +176,8 @@ function channelToForm(channel: ContentChannel): SettingsForm {
     videoLanguageMode: channel.videoLanguageMode || 'ru_or_translate',
     videoTranslateEnabled: channel.videoTranslateEnabled !== false,
     videoTtsEnabled: channel.videoTtsEnabled !== false,
+    videoDownloadMode: channel.videoDownloadMode === 'full' ? 'full' : 'clip',
+    videoTranscribeSeconds: String(channel.videoTranscribeSeconds ?? 40),
   };
 }
 
@@ -250,6 +254,8 @@ function formToPatch(form: SettingsForm) {
     videoLanguageMode: form.videoLanguageMode,
     videoTranslateEnabled: form.videoTranslateEnabled,
     videoTtsEnabled: form.videoTtsEnabled,
+    videoDownloadMode: form.videoDownloadMode,
+    videoTranscribeSeconds: Number(form.videoTranscribeSeconds),
   };
 }
 
@@ -1479,6 +1485,28 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 onChange={(event) => updateSettings('videoTtsEnabled', event.target.checked)}
               />
               {t('content.settings.videoTtsEnabled')}
+            </label>
+            <label>
+              {t('content.settings.videoDownloadMode')}
+              <select
+                value={settingsForm.videoDownloadMode}
+                onChange={(event) =>
+                  updateSettings('videoDownloadMode', event.target.value as 'clip' | 'full')
+                }
+              >
+                <option value="clip">{t('content.settings.videoDownloadMode.clip')}</option>
+                <option value="full">{t('content.settings.videoDownloadMode.full')}</option>
+              </select>
+            </label>
+            <label>
+              {t('content.settings.videoTranscribeSeconds')}
+              <input
+                type="number"
+                min={5}
+                max={1800}
+                value={settingsForm.videoTranscribeSeconds}
+                onChange={(event) => updateSettings('videoTranscribeSeconds', event.target.value)}
+              />
             </label>
           </div>
           <div className="content-plan-row">
