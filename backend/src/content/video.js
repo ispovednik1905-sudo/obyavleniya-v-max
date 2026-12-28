@@ -471,15 +471,17 @@ async function transcodeVideo(inputPath, outputPath, maxSeconds) {
 
 export function computeCompressionPlan(
   duration,
-  { maxBytes = MAX_VIDEO_BYTES, maxSeconds = 0, audioKbps = 64, budgetRatio = 0.87 } = {}
+  { maxBytes = MAX_VIDEO_BYTES, maxSeconds = 0, budgetRatio = 0.87, minVideoKbps = 16 } = {}
 ) {
   const rawDuration = Math.max(1, Number(duration) || 60);
   const durationSec = maxSeconds > 0 ? Math.min(rawDuration, Number(maxSeconds)) : rawDuration;
   const budgetBytes = Math.floor(maxBytes * budgetRatio);
-  const totalKbps = Math.floor((budgetBytes * 8) / durationSec / 1000);
-  const videoKbps = Math.max(100, totalKbps - audioKbps);
+  const budgetKbps = Math.floor((budgetBytes * 8) / durationSec / 1000);
+  const audioKbps = budgetKbps >= 400 ? 64 : budgetKbps >= 180 ? 48 : budgetKbps >= 100 ? 32 : 16;
+  const videoKbps = Math.max(minVideoKbps, budgetKbps - audioKbps);
+  const totalKbps = videoKbps + audioKbps;
   const height = durationSec > 3600 ? 360 : durationSec > 1800 ? 480 : durationSec > 900 ? 720 : 1080;
-  return { durationSec, budgetBytes, totalKbps, videoKbps, audioKbps, height };
+  return { durationSec, budgetBytes, budgetKbps, totalKbps, videoKbps, audioKbps, height };
 }
 
 let nvencCheck = null;
@@ -518,16 +520,15 @@ async function compressVideoToLimit(
 ) {
   const plan = computeCompressionPlan(duration, { maxBytes, maxSeconds });
   const startedAt = Date.now();
+  const audioKbps = plan.audioKbps;
   let videoKbps = plan.videoKbps;
   let height = plan.height;
-  let passes = 0;
   let lastError = null;
   const resultBase = {
     sourceBytes: sourceBytes ?? null,
     targetBytes: maxBytes,
     budgetBytes: plan.budgetBytes,
-    audioKbps: plan.audioKbps,
-    totalKbps: plan.totalKbps,
+    audioKbps,
   };
   const inputArgs = ['-y', '-i', inputPath];
   if (maxSeconds > 0) inputArgs.push('-t', String(maxSeconds));
@@ -552,7 +553,7 @@ async function compressVideoToLimit(
         '-c:a',
         'aac',
         '-b:a',
-        `${plan.audioKbps}k`,
+        `${audioKbps}k`,
         '-movflags',
         '+faststart',
         outputPath,
@@ -563,9 +564,11 @@ async function compressVideoToLimit(
         return {
           ...resultBase,
           size: stat.size,
+          totalKbps: videoKbps + audioKbps,
           videoKbps,
           height,
           passes: 1,
+          attempts: 1,
           codec: 'h264_nvenc',
           durationMs: Date.now() - startedAt,
         };
@@ -577,6 +580,8 @@ async function compressVideoToLimit(
     await fsp.rm(outputPath, { force: true }).catch(() => {});
   }
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    const attempts = attempt + 1;
+    let attemptPasses = 0;
     const passlog = path.join(path.dirname(outputPath), `ffmpeg-pass-${crypto.randomUUID()}`);
     try {
       const videoArgs = [
@@ -600,7 +605,7 @@ async function compressVideoToLimit(
         [...inputArgs, ...videoArgs, '-pass', '1', '-passlogfile', passlog, '-an', '-f', 'null', '/dev/null'],
         { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
       );
-      passes += 1;
+      attemptPasses += 1;
       await execFileAsync(
         'ffmpeg',
         [
@@ -613,22 +618,24 @@ async function compressVideoToLimit(
           '-c:a',
           'aac',
           '-b:a',
-          `${plan.audioKbps}k`,
+          `${audioKbps}k`,
           '-movflags',
           '+faststart',
           outputPath,
         ],
         { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
       );
-      passes += 1;
+      attemptPasses += 1;
       const stat = await fsp.stat(outputPath);
       if (stat.size <= maxBytes) {
         return {
           ...resultBase,
           size: stat.size,
+          totalKbps: videoKbps + audioKbps,
           videoKbps,
           height,
-          passes,
+          passes: attemptPasses,
+          attempts,
           codec: 'libx264',
           durationMs: Date.now() - startedAt,
         };
@@ -640,7 +647,7 @@ async function compressVideoToLimit(
       await cleanupPassLogs(passlog);
     }
     await fsp.rm(outputPath, { force: true }).catch(() => {});
-    videoKbps = Math.max(80, Math.floor(videoKbps * 0.85));
+    videoKbps = Math.max(16, Math.floor(videoKbps * 0.85));
     height = Math.max(360, Math.min(height, 480));
   }
   throw lastError || new Error('video_compress_failed');
@@ -706,12 +713,18 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
       if (settings.processMode === 'skip') return { skipped: true, reason: 'format_or_size' };
       finalPath = path.join(storage.mediaDirectory, `${crypto.randomUUID()}.mp4`);
       if (fullMode) {
-        compressionMeta = await compressVideoToLimit(sourcePath, finalPath, {
-          duration: probe.duration || 60,
-          maxSeconds: 0,
-          maxBytes: MAX_VIDEO_BYTES,
-          sourceBytes: sourceSize,
-        });
+        try {
+          compressionMeta = await compressVideoToLimit(sourcePath, finalPath, {
+            duration: probe.duration || 60,
+            maxSeconds: 0,
+            maxBytes: MAX_VIDEO_BYTES,
+            sourceBytes: sourceSize,
+          });
+        } catch (error) {
+          await fsp.rm(finalPath, { force: true }).catch(() => {});
+          const reason = `compress_failed:${String(error?.message || error).slice(0, 160)}`;
+          return settings.fallbackCover ? { fallback: true, reason } : { skipped: true, reason };
+        }
       } else {
         await transcodeVideo(sourcePath, finalPath, durationLimit ? settings.maxSeconds : 0);
       }
@@ -731,12 +744,14 @@ export async function downloadVideoCandidate(ctx, channel, candidate, settings) 
         compressionMeta = {
           sourceBytes: sourceSize,
           targetBytes: MAX_VIDEO_BYTES,
-          budgetBytes: computeCompressionPlan(probe.duration || 60).budgetBytes,
+          budgetBytes: computeCompressionPlan(probe.duration || 60, { maxBytes: MAX_VIDEO_BYTES }).budgetBytes,
+          totalKbps: null,
           size: stat.size,
           videoKbps: null,
           audioKbps: null,
           height: probe.height || null,
           passes: 0,
+          attempts: 0,
           codec: 'copy',
           durationMs: 0,
         };

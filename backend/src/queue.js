@@ -215,7 +215,11 @@ export async function scheduleHeavyJobs(queue) {
   await queue.upsertJobScheduler(
     'video-queue-tick',
     { every: 900_000 },
-    { name: JOB_NAMES.videoQueueTick, data: {} }
+    {
+      name: JOB_NAMES.videoQueueTick,
+      data: {},
+      opts: { attempts: 3, backoff: { type: 'custom', delay: 2000 } },
+    }
   );
 }
 
