@@ -219,10 +219,19 @@ async function searchPages(ctx, queries, settings) {
     if (webResults.length) return webResults;
     return plusvibeSearchPages(ctx, queries, settings);
   }
+  const baseQuery = queries[0] || '';
+  const platformQueries = [
+    `site:rutube.ru ${baseQuery}`,
+    `site:vk.com/video ${baseQuery}`,
+    `site:pexels.com/video ${baseQuery}`,
+    `site:pixabay.com/videos ${baseQuery}`,
+    `site:dzen.ru/video ${baseQuery}`,
+  ];
   const settled = await Promise.allSettled([
     plusvibeSearchPages(ctx, queries, settings),
     webSearchPages(queries, settings.searchResults),
     siteQueries.length ? plusvibeSearchPages(ctx, siteQueries, settings) : Promise.resolve([]),
+    ...platformQueries.map((query) => plusvibeSearchPages(ctx, [query], { ...settings, searchResults: 1 })),
   ]);
   const merged = [];
   const seen = new Set();
