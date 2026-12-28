@@ -358,10 +358,25 @@ async function collectVideoCandidates(ctx, queries, settings) {
         return '';
       }
     })();
+    const platformPage =
+      ((host === 'rutube.ru' || host.endsWith('.rutube.ru')) && pathname.startsWith('/video/')) ||
+      ((host === 'vk.com' || host === 'vk.ru' || host.endsWith('.vk.com')) && pathname.includes('/video')) ||
+      (host.endsWith('pexels.com') && pathname.includes('/video')) ||
+      (host.endsWith('pixabay.com') && pathname.includes('/videos'));
     if ((host === 'rutube.ru' || host.endsWith('.rutube.ru')) && !pathname.startsWith('/video/')) continue;
     if ((host === 'vk.com' || host === 'vk.ru' || host.endsWith('.vk.com')) && !pathname.includes('/video')) continue;
     if (host.endsWith('pexels.com') && !pathname.includes('/video')) continue;
     if (host.endsWith('pixabay.com') && !pathname.includes('/videos')) continue;
+    if (platformPage) {
+      if (probeCount >= 4) continue;
+      probeCount += 1;
+      const probe = await probeYtDlp(page.url, { timeoutMs: 12_000 });
+      if (probeAllowed(probe, settings) && (isWhitelisted(page.url, settings) || !settings.whitelistOnly)) {
+        const meta = candidateMetadata({ ...page, title: page.title || probe.title }, page.url, probe);
+        if (!candidates.some((item) => item.videoUrl === meta.videoUrl)) candidates.push(meta);
+      }
+      continue;
+    }
     try {
       const fetched = await fetchPage(page.url);
       const urls = fetched.directVideo ? [page.url] : fetched.urls;
