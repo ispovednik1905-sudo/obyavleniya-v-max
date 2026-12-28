@@ -84,7 +84,13 @@ export async function downloadYtDlp(url, destinationDirectory, options = {}) {
     '--max-filesize',
     String(maxFilesize),
     ...(Number(maxDuration) > 0
-      ? ['--match-filter', `!is_live & duration <= ${Math.round(Number(maxDuration))}`]
+      ? [
+          '--match-filter',
+          '!is_live',
+          '--download-sections',
+          `*0-${Math.round(Number(maxDuration))}`,
+          '--force-keyframes-at-cuts',
+        ]
       : []),
     '--format',
     'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',

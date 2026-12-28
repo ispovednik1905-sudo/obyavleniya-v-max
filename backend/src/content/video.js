@@ -334,10 +334,7 @@ function candidateMetadata(page, videoUrl, probe = null) {
 
 function probeAllowed(probe, settings) {
   if (!probe || probe.isLive) return false;
-  if (probe.duration !== null) {
-    if (probe.duration < settings.minSeconds) return false;
-    if (settings.maxSeconds > 0 && probe.duration > settings.maxSeconds) return false;
-  }
+  if (probe.duration !== null && probe.duration < settings.minSeconds) return false;
   return true;
 }
 
