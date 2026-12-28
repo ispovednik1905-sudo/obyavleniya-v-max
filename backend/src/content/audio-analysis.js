@@ -199,6 +199,7 @@ export async function renderTranslatedVideo({ inputPath, outputPath, srtText, tt
 }
 
 export async function analyzeVideoSpeech(ctx, { filePath, channel, workDir, settings, allowTranslate = true }) {
+  await fs.mkdir(workDir, { recursive: true });
   const audio = await probeAudio(filePath);
   if (!audio.hasAudio) return { ok: false, reason: 'no_audio', audio };
   if (audio.meanVolumeDb !== null && audio.meanVolumeDb < -55) return { ok: false, reason: 'silent_audio', audio };

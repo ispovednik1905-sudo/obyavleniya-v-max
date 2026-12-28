@@ -34,7 +34,12 @@ RUN npm ci --omit=dev --workspace @max-ads/backend \
 
 COPY backend ./backend
 
-RUN mkdir -p /data/media && chown node:node /data/media
+RUN mkdir -p /data/media /app/models && chown node:node /data/media /app/models
+
+ENV HF_HOME=/app/models/hf \
+    TORCH_HOME=/app/models/torch \
+    XDG_CACHE_HOME=/app/models/cache \
+    WHISPER_MODEL_DIR=/app/models/whisper
 
 USER node
 
