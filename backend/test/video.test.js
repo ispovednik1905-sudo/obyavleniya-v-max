@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   appendVideoAttribution,
   buildVideoQueries,
+  computeCompressionPlan,
   videoAttributionLine,
   videoSettingsFromChannel,
 } from '../src/content/video.js';
@@ -37,6 +38,21 @@ test('video settings normalize defaults and overrides', () => {
   assert.equal(custom.attributionMode, 'always');
   assert.deepEqual(custom.whitelistSources, ['pexels.com', 'pixabay.com']);
   assert.equal(custom.fallbackCover, false);
+});
+
+test('compression plan uses 85-90% budget and auto height', () => {
+  const maxBytes = 250 * 1024 * 1024;
+  const short = computeCompressionPlan(600, { maxBytes });
+  assert.ok(short.budgetBytes >= maxBytes * 0.85 && short.budgetBytes <= maxBytes * 0.9);
+  assert.equal(short.height, 1080);
+  assert.ok(short.videoKbps > 1000);
+  const long = computeCompressionPlan(4914, { maxBytes });
+  assert.ok(long.budgetBytes >= maxBytes * 0.85 && long.budgetBytes <= maxBytes * 0.9);
+  assert.equal(long.height, 360);
+  assert.ok(long.videoKbps >= 250 && long.videoKbps <= 400);
+  const clip = computeCompressionPlan(4914, { maxBytes, maxSeconds: 120 });
+  assert.equal(clip.durationSec, 120);
+  assert.equal(clip.height, 1080);
 });
 
 test('video queries and attribution helpers', () => {
