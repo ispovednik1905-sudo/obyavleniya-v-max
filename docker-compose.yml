@@ -14,6 +14,11 @@ x-backend-environment: &backend-environment
   VIDEO_MAX_HEIGHT: ${VIDEO_MAX_HEIGHT:-360}
   VIDEO_QUEUE_TARGET: ${VIDEO_QUEUE_TARGET:-3}
   VIDEO_SINGLE_PASS_SECONDS: ${VIDEO_SINGLE_PASS_SECONDS:-1800}
+  VIDEO_QUIET_HOURS: ${VIDEO_QUIET_HOURS:-1}
+  VIDEO_QUIET_START: ${VIDEO_QUIET_START:-20}
+  VIDEO_QUIET_END: ${VIDEO_QUIET_END:-8}
+  VIDEO_QUIET_TIMEZONE: ${VIDEO_QUIET_TIMEZONE:-Asia/Krasnoyarsk}
+  NEWS_LOOKBACK_DAYS: ${NEWS_LOOKBACK_DAYS:-31}
   NEWS_FEEDS: ${NEWS_FEEDS:-https://vc.ru/rss,https://habr.com/ru/rss/news/,https://www.cnews.ru/inc/rss/news.xml,https://rssexport.rbc.ru/rbcnews/news/30/full.rss,https://3dnews.ru/news/rss/,https://www.ixbt.com/rss/}
   TRUST_PROXY: "1"
   TZ: Europe/Moscow

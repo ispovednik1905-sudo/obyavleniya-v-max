@@ -65,8 +65,12 @@ export function newsFeeds(env = process.env) {
   return (raw ? raw.split(/[\n,;]+/) : DEFAULT_NEWS_FEEDS).map((item) => item.trim()).filter(Boolean);
 }
 
-export async function fetchNewsItems({ env = process.env, fetchImpl = fetch, limit = 30, timeoutMs = 12000 } = {}) {
+export async function fetchNewsItems({ env = process.env, fetchImpl = fetch, limit = 30, days, timeoutMs = 12000 } = {}) {
   const feeds = newsFeeds(env);
+  const lookbackDays = Number.isFinite(Number(days))
+    ? Number(days)
+    : Number(env.NEWS_LOOKBACK_DAYS) || 31;
+  const since = lookbackDays > 0 ? Date.now() - lookbackDays * 24 * 3600 * 1000 : 0;
   const responses = await Promise.allSettled(
     feeds.map(async (feed) => {
       const response = await fetchImpl(feed, {
@@ -86,6 +90,7 @@ export async function fetchNewsItems({ env = process.env, fetchImpl = fetch, lim
     for (const item of result.value) {
       if (seen.has(item.link)) continue;
       if (!AI_NEWS_PATTERN.test(`${item.title} ${item.summary}`)) continue;
+      if (since && item.publishedAt && new Date(item.publishedAt).getTime() < since) continue;
       seen.add(item.link);
       items.push(item);
     }

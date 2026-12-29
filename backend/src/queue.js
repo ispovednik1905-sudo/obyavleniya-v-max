@@ -72,6 +72,7 @@ export function createQueue(connection) {
 }
 
 async function replaceIfFinished(queue, jobId) {
+  if (!queue || typeof queue.getJob !== 'function') return;
   const existing = await queue.getJob(jobId);
   if (!existing) return;
   const state = await existing.getState();
@@ -99,19 +100,22 @@ export async function enqueueListingPublishAt(queue, listingId, scheduledAt) {
   );
 }
 
-export async function enqueueMaxToVk(queue, { listingId, ruleId }) {
-  const jobId = `max-${listingId}-rule-${ruleId}`;
+export async function enqueueMaxToVk(queue, { listingId, ruleId }, options = {}) {
+  const suffix = options.suffix ? `-${options.suffix}` : '';
+  const jobId = `max-${listingId}-rule-${ruleId}${suffix}`;
   await replaceIfFinished(queue, jobId);
   return queue.add(
     JOB_NAMES.maxToVk,
     { listingId: Number(listingId), ruleId: Number(ruleId) },
-    { jobId }
+    { jobId, ...(options.delay ? { delay: options.delay } : {}) }
   );
 }
 
-export async function enqueueMaxChannelToVk(queue, { chatId, mid, text, images = [] }) {
+export async function enqueueMaxChannelToVk(queue, { chatId, mid, text, images = [] }, options = {}) {
   const safeMid = String(mid).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const jobId = `max-channel-${String(chatId).replace(/[^a-zA-Z0-9_-]/g, '_')}-${safeMid}`;
+  const suffix = options.suffix ? `-${options.suffix}` : '';
+  const jobId = `max-channel-${String(chatId).replace(/[^a-zA-Z0-9_-]/g, '_')}-${safeMid}${suffix}`;
+  await replaceIfFinished(queue, jobId);
   return queue.add(
     JOB_NAMES.maxChannelToVk,
     {
@@ -123,7 +127,7 @@ export async function enqueueMaxChannelToVk(queue, { chatId, mid, text, images =
         photoId: item.photoId ? String(item.photoId) : null,
       })),
     },
-    { jobId }
+    { jobId, ...(options.delay ? { delay: options.delay } : {}) }
   );
 }
 

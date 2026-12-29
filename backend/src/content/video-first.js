@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { createPlusVibeClient } from './plusvibe.js';
 import { analyzeVideoSpeech } from './audio-analysis.js';
 import { fetchNewsItems } from './news.js';
+import { isQuietHours } from '../quiet-hours.js';
 import {
   downloadVideoCandidate,
   testVideoSearch,
@@ -34,9 +35,28 @@ function channelBrief(channel) {
 
 export async function generateBriefQueries(ctx, channel) {
   const fallback = ['artificial intelligence technology', 'business automation technology', 'robot technology', 'office productivity ai'];
-  const newsQueries = (await fetchNewsItems({ limit: 6 }).catch(() => []))
-    .slice(0, 2)
-    .map((item) => item.title);
+  const newsQueries = [];
+  try {
+    const plannedNews = await ctx.pool.query(
+      `SELECT topic FROM content_posts
+       WHERE channel_id = $1 AND status IN ('planned', 'ready') AND topic LIKE '%📰%'
+       ORDER BY publish_at ASC NULLS LAST, id ASC
+       LIMIT 4`,
+      [channel.id]
+    );
+    for (const row of plannedNews.rows) {
+      const clean = String(row.topic || '')
+        .replace(/^[^\p{L}\p{N}]+/u, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (clean) newsQueries.push(clean);
+    }
+    const rssNews = await fetchNewsItems({ limit: 12 }).catch(() => []);
+    for (const item of rssNews.slice(0, 4)) newsQueries.push(item.title);
+  } catch {
+    // ignore news query failures
+  }
+  const prioritizedNews = [...new Set(newsQueries)].slice(0, 2);
   try {
     if (!ctx.plusvibe) ctx.plusvibe = createPlusVibeClient({ config: ctx.config });
     const result = await ctx.plusvibe.chatJson({
@@ -56,11 +76,11 @@ export async function generateBriefQueries(ctx, channel) {
     const list = Array.isArray(result?.obj?.queries)
       ? result.obj.queries.map((item) => String(item || '').trim()).filter(Boolean)
       : [];
-    if (list.length) return [...new Set([...newsQueries, ...list])].slice(0, 3);
+    if (list.length) return [...new Set([...prioritizedNews, ...list])].slice(0, 4);
   } catch {
     // fallback below
   }
-  return [...new Set([...newsQueries, ...fallback])].slice(0, 3);
+  return [...new Set([...prioritizedNews, ...fallback])].slice(0, 4);
 }
 
 async function extractFrame(filePath, outputPath, atSeconds) {
@@ -248,7 +268,7 @@ export async function searchQueueVideo(ctx, channel) {
     await ctx.pool.query('SELECT source_url FROM content_video_queue WHERE channel_id = $1', [channel.id])
   ).rows.map((row) => row.source_url);
   let lastReason = 'no_candidates';
-  for (const query of queries.slice(0, 3)) {
+  for (const query of queries.slice(0, 4)) {
     const search = await testVideoSearch(ctx, {
       channel,
       query,
@@ -302,6 +322,9 @@ export async function searchQueueVideo(ctx, channel) {
 }
 
 export async function videoQueueTick(ctx) {
+  if (!isQuietHours()) {
+    return { skipped: 'outside_quiet_hours', channels: 0, queued: 0, failed: 0 };
+  }
   const { pool } = ctx;
   const channels = (
     await pool.query("SELECT * FROM content_channels WHERE enabled = TRUE AND video_posts_per_day > 0 ORDER BY id")

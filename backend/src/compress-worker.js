@@ -1,5 +1,6 @@
-import { Worker } from 'bullmq';
+import { Worker, DelayedError } from 'bullmq';
 import { loadConfig } from './config.js';
+import { isQuietHours, msUntilQuietStart } from './quiet-hours.js';
 import { createPool } from './db.js';
 import { createMediaStorage } from './upload.js';
 import { videoQueueTick } from './content/video-first.js';
@@ -25,15 +26,22 @@ const ctx = { pool, config, storage };
 
 const handlers = {
   [JOB_NAMES.videoQueueTick]: () => videoQueueTick(ctx),
-  [JOB_NAMES.ingestTorrent]: (job) => ingestTorrent(ctx, job),
+  [JOB_NAMES.ingestTorrent]: async (job, token) => {
+    if (!isQuietHours()) {
+      const delay = Math.max(1000, msUntilQuietStart());
+      await job.moveToDelayed(Date.now() + delay, token);
+      throw new DelayedError();
+    }
+    return ingestTorrent(ctx, job);
+  },
 };
 
 const worker = new Worker(
   HEAVY_QUEUE_NAME,
-  async (job) => {
+  async (job, token) => {
     const handler = handlers[job.name];
     if (!handler) throw new Error(`Unknown heavy job type: ${job.name}`);
-    return handler(job);
+    return handler(job, token);
   },
   {
     connection: workerConnection,

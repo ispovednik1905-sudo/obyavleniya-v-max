@@ -6,6 +6,7 @@ import {
 } from './publication-window.js';
 
 const PUBLISH_CHAT_KEY = 'publish_chat_id';
+const VK_DAILY_LIMIT_KEY = 'vk_daily_limit_until';
 const PUBLICATION_WINDOW_KEY = 'publication_window';
 const MAX_CHAT_ID_PATTERN = /^-?\d{1,30}$/;
 const MAX_CHAT_TYPES = new Set(['chat', 'channel', 'dialog']);
@@ -44,6 +45,38 @@ export async function setPublicationWindow(pool, input) {
     [PUBLICATION_WINDOW_KEY, JSON.stringify(window)]
   );
   return window;
+}
+
+export async function getVkDailyLimitUntil(pool) {
+  try {
+    const result = await pool.query('SELECT value FROM app_settings WHERE key = $1', [
+      VK_DAILY_LIMIT_KEY,
+    ]);
+    const raw = result.rows[0]?.value;
+    if (!raw) return 0;
+    let parsed = raw;
+    if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = raw;
+      }
+    }
+    const value = parsed && typeof parsed === 'object' ? parsed.until : parsed;
+    return Number(value) || 0;
+  } catch (error) {
+    if (error?.code !== '42P01') throw error;
+    return 0;
+  }
+}
+
+export async function setVkDailyLimitUntil(pool, untilMs) {
+  await pool.query(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+    [VK_DAILY_LIMIT_KEY, JSON.stringify({ until: Number(untilMs) || 0 })]
+  );
 }
 
 export async function getPublishChatIdOverride(pool) {

@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { createPool } from './db.js';
+import { fetchNewsItems } from './content/news.js';
+import { isQuietHours } from './quiet-hours.js';
 import { downloadTorrent, searchTorrents } from './torrent-search.js';
 import {
   JOB_NAMES,
@@ -47,6 +49,7 @@ const heavyQueue = createHeavyQueue(queueConnection);
 let cookie = '';
 let stopping = false;
 let lastAutoFillAt = 0;
+let pausedForDay = false;
 
 function log(...args) {
   console.log(new Date().toISOString(), ...args);
@@ -94,6 +97,19 @@ async function qbJson(pathname) {
   }
   if (!response.ok) throw new Error(`qBittorrent ${pathname} failed: HTTP ${response.status}`);
   return response.json();
+}
+
+async function qbSetTaggedState(action) {
+  const torrents = await qbJson(`/api/v2/torrents/info?tag=${encodeURIComponent(qbTag)}`);
+  const hashes = (Array.isArray(torrents) ? torrents : []).map((item) => item.hash).filter(Boolean);
+  if (!hashes.length) return;
+  const body = new URLSearchParams({ hashes: hashes.join('|') });
+  const response = await qbRequest(`/api/v2/torrents/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  if (!response.ok) throw new Error(`qBittorrent ${action} failed: HTTP ${response.status}`);
 }
 
 async function qbDelete(hash) {
@@ -270,12 +286,19 @@ async function loadVideoTopics(limit = 8) {
 }
 
 async function autoFillTorrents() {
-  if (!autoFillEnabled || !autoFillChannelId) return;
+  if (!autoFillEnabled || !autoFillChannelId || !isQuietHours()) return;
   const ready = await countReadyVideos();
   if (ready >= queueTarget) return;
   const needed = queueTarget - ready;
   const topics = await loadVideoTopics(Math.max(needed + 2, 5));
-  const queries = [...new Set([...topics, ...autoFillFallbackQueries])];
+  let newsQueries = [];
+  try {
+    const news = await fetchNewsItems({ limit: 8 });
+    newsQueries = news.slice(0, 3).map((item) => item.title);
+  } catch (error) {
+    log('AUTO_NEWS_ERR', error?.message || error);
+  }
+  const queries = [...new Set([...topics, ...newsQueries, ...autoFillFallbackQueries])];
   if (!queries.length) return;
   let added = 0;
   for (const topic of queries) {
@@ -342,6 +365,24 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 log('Torrent bridge started', { qbUrl, downloadDir, mediaDir, maxBytes, pollIntervalMs, qbTag });
 while (!stopping) {
   try {
+    if (!isQuietHours()) {
+      if (!pausedForDay) {
+        await qbSetTaggedState('stop').catch((error) =>
+          log('QUIET_PAUSE_ERR', error?.message || error)
+        );
+        pausedForDay = true;
+        log('QUIET_HOURS', 'paused tagged torrents until quiet window');
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+      continue;
+    }
+    if (pausedForDay) {
+      await qbSetTaggedState('start').catch((error) =>
+        log('QUIET_RESUME_ERR', error?.message || error)
+      );
+      pausedForDay = false;
+      log('QUIET_HOURS', 'resumed tagged torrents');
+    }
     await tick();
     if (Date.now() - lastAutoFillAt >= autoFillIntervalMs) {
       lastAutoFillAt = Date.now();

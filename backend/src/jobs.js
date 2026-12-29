@@ -20,14 +20,23 @@ import {
 import { uploadListingImages } from './listing-media.js';
 import { backendMessages } from './i18n/ru.js';
 import { isPathInside } from './upload.js';
-import { JOB_NAMES, enqueueMaxChannelToVk, enqueueMaxMessageSync } from './queue.js';
+import {
+  JOB_NAMES,
+  enqueueMaxChannelToVk,
+  enqueueMaxMessageSync,
+  enqueueMaxToVk,
+} from './queue.js';
 import {
   extractMirroredMessage,
   formatMirroredChannelText,
   hashMirroredContent,
   normalizeMirrorText,
 } from './channel-mirror.js';
-import { getEffectivePublishChatId } from './settings.js';
+import {
+  getEffectivePublishChatId,
+  getVkDailyLimitUntil,
+  setVkDailyLimitUntil,
+} from './settings.js';
 import { fetchWithRetry } from './fetch-retry.js';
 import {
   contentTick,
@@ -90,6 +99,16 @@ async function loadVkPostsForListing(pool, maxMessageId, maxChatId) {
   return result.rows;
 }
 
+function vkDailyLimitDelayMs(error) {
+  return Math.max(60_000, (Number(error?.retryAfter) || 3600) * 1000);
+}
+
+async function rememberVkDailyLimit(pool, error) {
+  const until = Date.now() + vkDailyLimitDelayMs(error);
+  await setVkDailyLimitUntil(pool, until).catch(() => {});
+  return until;
+}
+
 async function handleMaxToVk(job, ctx) {
   const { pool, config, secrets, vk } = ctx;
   const ruleResult = await pool.query('SELECT * FROM sync_rules WHERE id = $1 AND enabled = TRUE', [
@@ -98,6 +117,18 @@ async function handleMaxToVk(job, ctx) {
   const rule = ruleResult.rows[0];
   if (!rule) return { skipped: 'rule_missing' };
   if (!['max_to_vk', 'both'].includes(rule.direction)) return { skipped: 'direction_disabled' };
+  const dailyUntil = await getVkDailyLimitUntil(pool).catch(() => 0);
+  if (dailyUntil > Date.now()) {
+    const delay = dailyUntil - Date.now();
+    if (ctx.queue) {
+      await enqueueMaxToVk(
+        ctx.queue,
+        { listingId: job.data.listingId, ruleId: rule.id },
+        { delay, suffix: `retry-${dailyUntil}` }
+      ).catch(() => {});
+    }
+    return { skipped: 'vk_daily_limit', retryAfter: Math.ceil(delay / 1000) };
+  }
 
   try {
     const result = await syncListingToVk(job.data.listingId, rule, { pool, config, secrets, vk });
@@ -123,6 +154,26 @@ async function handleMaxToVk(job, ctx) {
     return result;
   } catch (error) {
     const message = safeError(error);
+    if (error?.dailyLimit) {
+      const until = await rememberVkDailyLimit(pool, error);
+      const delay = until - Date.now();
+      await recordSyncLog(pool, {
+        ruleId: rule.id,
+        sourcePlatform: 'max',
+        sourceId: String(job.data.listingId),
+        targetPlatform: 'vk',
+        status: 'skipped',
+        errorMessage: 'vk_daily_limit',
+      }).catch(() => {});
+      if (ctx.queue) {
+        await enqueueMaxToVk(
+          ctx.queue,
+          { listingId: job.data.listingId, ruleId: rule.id },
+          { delay, suffix: `retry-${until}` }
+        ).catch(() => {});
+      }
+      return { skipped: 'vk_daily_limit', retryAfter: Math.ceil(delay / 1000) };
+    }
     await recordSyncLog(pool, {
       ruleId: rule.id,
       sourcePlatform: 'max',
@@ -676,6 +727,8 @@ async function handleReconcileMirror(ctx) {
   const { pool, config, secrets, vk } = ctx;
   const chatId = await getEffectivePublishChatId(pool, config);
   if (!chatId || !config.botToken) return { skipped: 'not_configured' };
+  const dailyUntil = await getVkDailyLimitUntil(pool).catch(() => 0);
+  if (dailyUntil > Date.now()) return { skipped: 'vk_daily_limit' };
   const rowsResult = await pool.query(
     `SELECT id, source_message_id, target_chat_id, target_message_id, source_hash
      FROM synced_messages
@@ -913,6 +966,18 @@ async function handleMaxChannelToVk(job, ctx) {
   const rawImages = Array.isArray(job.data?.images) ? job.data.images.slice(0, 10) : [];
   if (!chatId || !mid) return { skipped: 'invalid_data' };
   if (!text) return { skipped: 'photo_only' };
+  const dailyUntil = await getVkDailyLimitUntil(pool).catch(() => 0);
+  if (dailyUntil > Date.now()) {
+    const delay = dailyUntil - Date.now();
+    if (ctx.queue) {
+      await enqueueMaxChannelToVk(
+        ctx.queue,
+        { chatId, mid, text: String(job.data?.text || ''), images: rawImages },
+        { delay, suffix: `retry-${dailyUntil}` }
+      ).catch(() => {});
+    }
+    return { skipped: 'vk_daily_limit', retryAfter: Math.ceil(delay / 1000) };
+  }
 
   const rules = await pool.query(
     `SELECT r.* FROM sync_rules r
@@ -963,6 +1028,26 @@ async function handleMaxChannelToVk(job, ctx) {
       });
       posted += 1;
     } catch (error) {
+      if (error?.dailyLimit) {
+        const until = await rememberVkDailyLimit(pool, error);
+        const delay = until - Date.now();
+        await recordSyncLog(pool, {
+          ruleId: rule.id,
+          sourcePlatform: 'max',
+          sourceId: mid,
+          targetPlatform: 'vk',
+          status: 'skipped',
+          errorMessage: 'vk_daily_limit',
+        }).catch(() => {});
+        if (ctx.queue) {
+          await enqueueMaxChannelToVk(
+            ctx.queue,
+            { chatId, mid, text: String(job.data?.text || ''), images: rawImages },
+            { delay, suffix: `retry-${until}` }
+          ).catch(() => {});
+        }
+        return { skipped: 'vk_daily_limit', posted, retryAfter: Math.ceil(delay / 1000) };
+      }
       await recordSyncLog(pool, {
         ruleId: rule.id,
         sourcePlatform: 'max',
