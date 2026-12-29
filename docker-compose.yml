@@ -13,6 +13,7 @@ x-backend-environment: &backend-environment
   MEDIA_DIRECTORY: /data/media
   VIDEO_MAX_HEIGHT: ${VIDEO_MAX_HEIGHT:-360}
   VIDEO_QUEUE_TARGET: ${VIDEO_QUEUE_TARGET:-3}
+  VIDEO_SINGLE_PASS_SECONDS: ${VIDEO_SINGLE_PASS_SECONDS:-1800}
   TRUST_PROXY: "1"
   TZ: Europe/Moscow
 
@@ -246,6 +247,7 @@ services:
       TORRENT_QUEUE_TARGET: ${TORRENT_QUEUE_TARGET:-3}
       TORRENT_MIN_SEEDERS: ${TORRENT_MIN_SEEDERS:-5}
       TORRENT_AUTO_FILL_INTERVAL_MS: ${TORRENT_AUTO_FILL_INTERVAL_MS:-300000}
+      TORRENT_AUTO_QUERIES: ${TORRENT_AUTO_QUERIES:-короткометражка,мультфильм}
     volumes:
       - ./data/media:/data/media
       - ./data/torrents:/downloads

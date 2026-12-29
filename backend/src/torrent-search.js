@@ -196,7 +196,7 @@ export async function searchTorrents(query, { limit = 20, env = process.env, fet
     seen.add(key);
     deduped.push(item);
   }
-  return { query: clean, results: deduped.slice(0, perSourceLimit), errors, sources };
+  return { query: clean, results: deduped, errors, sources };
 }
 
 export async function qbittorrentLogin(env = process.env, fetchImpl = fetch) {

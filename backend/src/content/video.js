@@ -595,6 +595,8 @@ async function compressVideoToLimit(
     }
     await fsp.rm(outputPath, { force: true }).catch(() => {});
   }
+  const singlePassThreshold = Math.max(300, Number(process.env.VIDEO_SINGLE_PASS_SECONDS) || 1800);
+  const useSinglePass = plan.durationSec > singlePassThreshold;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const attempts = attempt + 1;
     let attemptPasses = 0;
@@ -616,32 +618,51 @@ async function compressVideoToLimit(
         '-pix_fmt',
         'yuv420p',
       ];
-      await execFileAsync(
-        'ffmpeg',
-        [...inputArgs, ...videoArgs, '-pass', '1', '-passlogfile', passlog, '-an', '-f', 'null', '/dev/null'],
-        { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
-      );
-      attemptPasses += 1;
-      await execFileAsync(
-        'ffmpeg',
-        [
-          ...inputArgs,
-          ...videoArgs,
-          '-pass',
-          '2',
-          '-passlogfile',
-          passlog,
-          '-c:a',
-          'aac',
-          '-b:a',
-          `${audioKbps}k`,
-          '-movflags',
-          '+faststart',
-          outputPath,
-        ],
-        { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
-      );
-      attemptPasses += 1;
+      if (useSinglePass) {
+        await execFileAsync(
+          'ffmpeg',
+          [
+            ...inputArgs,
+            ...videoArgs,
+            '-c:a',
+            'aac',
+            '-b:a',
+            `${audioKbps}k`,
+            '-movflags',
+            '+faststart',
+            outputPath,
+          ],
+          { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
+        );
+        attemptPasses = 1;
+      } else {
+        await execFileAsync(
+          'ffmpeg',
+          [...inputArgs, ...videoArgs, '-pass', '1', '-passlogfile', passlog, '-an', '-f', 'null', '/dev/null'],
+          { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
+        );
+        attemptPasses += 1;
+        await execFileAsync(
+          'ffmpeg',
+          [
+            ...inputArgs,
+            ...videoArgs,
+            '-pass',
+            '2',
+            '-passlogfile',
+            passlog,
+            '-c:a',
+            'aac',
+            '-b:a',
+            `${audioKbps}k`,
+            '-movflags',
+            '+faststart',
+            outputPath,
+          ],
+          { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 }
+        );
+        attemptPasses += 1;
+      }
       const stat = await fsp.stat(outputPath);
       if (stat.size <= maxBytes) {
         return {
