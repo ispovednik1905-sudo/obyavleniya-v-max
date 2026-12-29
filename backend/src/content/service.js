@@ -239,7 +239,7 @@ async function generateTopicsForSlots(ctx, { channel, month, count, firstIsManif
     let newsContext = '';
     if (attempts === 1) {
       try {
-        const newsItems = await fetchNewsItems({ limit: 15 });
+        const newsItems = await fetchNewsItems({ limit: 10 });
         if (newsItems.length) {
           newsContext =
             '\n\nСвежие новости из RSS (кандидаты для рубрики «Новости и анонсы»; используй как поводы, не выдумывай детали):\n' +
@@ -258,7 +258,7 @@ async function generateTopicsForSlots(ctx, { channel, month, count, firstIsManif
         { role: 'system', content: channel.plan_system_prompt },
         { role: 'user', content: userText },
       ],
-      maxTokens: 2000,
+      maxTokens: 5000,
       temperature: 0.8,
     });
     usages.push({ model, usage: result.usage, costRub: result.costRub });
