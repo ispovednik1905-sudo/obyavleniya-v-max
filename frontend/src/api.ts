@@ -391,6 +391,8 @@ export type ContentVideoStatusPost = {
   fallbackReason: string | null;
   error: string | null;
   retryAt: string | null;
+  uploadProgress: number;
+  uploadStage: string;
 };
 
 export type ContentVideoStatus = {

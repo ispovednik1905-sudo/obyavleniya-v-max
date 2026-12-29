@@ -886,6 +886,10 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
   try {
     const attachments = [];
     const hasVideo = String(post.media_mime || '').startsWith('video/');
+    await pool.query(
+      `UPDATE content_posts SET upload_progress = 0, upload_stage = CASE WHEN $2 THEN 'uploading' ELSE '' END WHERE id = $1`,
+      [postId, hasVideo]
+    );
     if (post.media_path) {
       if (!isPathInside(config.mediaDirectory, post.media_path)) {
         throw new Error('content.media_outside_storage');
@@ -893,6 +897,7 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
       const buffer = await fs.readFile(post.media_path);
       const filename = path.basename(post.media_path);
       const isVideo = String(post.media_mime || '').startsWith('video/');
+      let lastProgress = -1;
       const token = isVideo
         ? await uploadVideo(
             buffer,
@@ -900,7 +905,21 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
             post.media_mime || 'video/mp4',
             config.botToken,
             config.uploadUrl,
-            { timeoutMs: 900_000 }
+            {
+              timeoutMs: 900_000,
+              onProgress: async ({ percent }) => {
+                const value = Math.max(0, Math.min(100, Number(percent) || 0));
+                if (value === lastProgress) return;
+                lastProgress = value;
+                await pool
+                  .query(
+                    `UPDATE content_posts SET upload_progress = $2, upload_stage = 'uploading'
+                     WHERE id = $1 AND status = 'sending'`,
+                    [postId, value]
+                  )
+                  .catch(() => {});
+              },
+            }
           )
         : await uploadImage(
             buffer,
@@ -909,6 +928,13 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
             config.botToken,
             config.uploadUrl
           );
+      if (isVideo) {
+        await pool.query(
+          `UPDATE content_posts SET upload_progress = 100, upload_stage = 'publishing'
+           WHERE id = $1 AND status = 'sending'`,
+          [postId]
+        );
+      }
       attachments.push({ type: isVideo ? 'video' : 'image', payload: { token } });
     }
     const message = formatContentPostMessage(post);
@@ -930,7 +956,7 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
     await pool.query(
       `UPDATE content_posts
        SET status = 'sent', max_message_id = $2, sent_at = NOW(), send_attempts = 0,
-           retry_at = NULL, error = NULL, updated_at = NOW()
+           retry_at = NULL, error = NULL, upload_progress = 100, upload_stage = 'sent', updated_at = NOW()
        WHERE id = $1`,
       [postId, mid]
     );

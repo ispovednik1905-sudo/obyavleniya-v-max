@@ -270,6 +270,8 @@ export type ContentPost = {
   version: number;
   generationAttempts: number;
   sendAttempts: number;
+  uploadProgress?: number;
+  uploadStage?: string;
   retryAt: string | null;
   maxMessageId: string | null;
   pinned: boolean;

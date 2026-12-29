@@ -971,6 +971,15 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
             {detail.pinned ? <span className="badge">{t('content.badge.pinned')}</span> : null}
             <span className="muted">{t('content.post.version', { version: detail.version })}</span>
           </div>
+          {detail.status === 'sending' && String(detail.mediaMime || '').startsWith('video/') ? (
+            <div className="content-upload-progress">
+              <progress max={100} value={detail.uploadProgress || 0} />
+              <span>{t('content.post.uploadProgress', { percent: detail.uploadProgress || 0 })}</span>
+              {detail.uploadStage ? (
+                <span className="muted"> · {t(`content.post.uploadStage.${detail.uploadStage}`)}</span>
+              ) : null}
+            </div>
+          ) : null}
           {detailLoading ? <p className="muted">{t('common.loading')}</p> : null}
           <p className="muted">
             {t('content.post.publishAt', {
@@ -1206,13 +1215,15 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                         <td>{post.topic}</td>
                         <td>{post.status}</td>
                         <td>
-                          {post.hasVideo
-                            ? t('content.videoStatus.hasVideo')
-                            : post.fallback
-                              ? t('content.videoStatus.fallback')
-                              : post.error
-                                ? t('content.videoStatus.waitingRetry', { error: post.error })
-                                : t('content.videoStatus.waiting')}
+                          {post.status === 'sending' && post.hasVideo
+                            ? t('content.post.uploadProgress', { percent: post.uploadProgress || 0 })
+                            : post.hasVideo
+                              ? t('content.videoStatus.hasVideo')
+                              : post.fallback
+                                ? t('content.videoStatus.fallback')
+                                : post.error
+                                  ? t('content.videoStatus.waitingRetry', { error: post.error })
+                                  : t('content.videoStatus.waiting')}
                         </td>
                       </tr>
                     ))}

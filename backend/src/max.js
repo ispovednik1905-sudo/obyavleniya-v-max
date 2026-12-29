@@ -316,7 +316,7 @@ export async function uploadImage(buffer, filename, mimeType, token, uploadUrl, 
 }
 
 export async function uploadVideo(buffer, filename, mimeType, token, uploadUrl, options = {}) {
-  const { fetchImpl = fetch, limiter = waitForMaxRateLimit, timeoutMs = 300_000 } = options;
+  const { fetchImpl = fetch, limiter = waitForMaxRateLimit, timeoutMs = 300_000, onProgress } = options;
   if (!token) throw new Error('MAX_BOT_TOKEN is required');
   if (!filename) throw new Error('Filename is required');
   const prepareUrl = new URL(uploadUrl);
@@ -355,6 +355,7 @@ export async function uploadVideo(buffer, filename, mimeType, token, uploadUrl, 
       const total = buffer.length;
       const chunkSize = 8 * 1024 * 1024;
       let offset = 0;
+      await onProgress?.({ uploaded: 0, total, percent: 0 });
       while (offset < total) {
         const end = Math.min(offset + chunkSize, total) - 1;
         const chunk = buffer.subarray(offset, end + 1);
@@ -381,6 +382,11 @@ export async function uploadVideo(buffer, filename, mimeType, token, uploadUrl, 
           if (parsed) uploadedToken = parsed;
         }
         offset = end + 1;
+        await onProgress?.({
+          uploaded: offset,
+          total,
+          percent: Math.min(100, Math.floor((offset / total) * 100)),
+        });
       }
     }
     uploadedToken = uploadedToken || prepared.token || null;
