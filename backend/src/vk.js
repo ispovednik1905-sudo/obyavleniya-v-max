@@ -1,4 +1,5 @@
 import { waitForTargetRateLimit } from './rate-limiter.js';
+import { vkDailyLimitSeconds } from './quiet-hours.js';
 
 const VK_IMAGE_HOSTS = ['vk.com', 'vkuserphoto.ru', 'userapi.com'];
 export const VK_IMAGE_BYTES_LIMIT = 10 * 1024 * 1024;
@@ -29,13 +30,16 @@ export function createVkClient({
     }
     const result = await response.json();
     if (result.error) {
-      const error = new Error(`VK ${method} error ${result.error.error_code}: ${result.error.error_msg}`);
-      error.status =
-        result.error.error_code === 5 || result.error.error_code === 27
-          ? 403
-          : result.error.error_code === 6
-            ? 429
-            : 400;
+      const code = Number(result.error.error_code) || 0;
+      const error = new Error(`VK ${method} error ${code}: ${result.error.error_msg}`);
+      error.vkCode = code;
+      if (code === 214) {
+        error.status = 429;
+        error.dailyLimit = true;
+        error.retryAfter = vkDailyLimitSeconds();
+      } else {
+        error.status = code === 5 || code === 27 ? 403 : code === 6 ? 429 : 400;
+      }
       throw error;
     }
     return result.response;
