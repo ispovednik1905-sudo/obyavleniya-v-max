@@ -186,6 +186,8 @@ function postListResponse(row) {
     version: Number(row.version),
     generationAttempts: Number(row.generation_attempts || 0),
     sendAttempts: Number(row.send_attempts || 0),
+    uploadProgress: Number(row.upload_progress || 0),
+    uploadStage: row.upload_stage || '',
     retryAt: row.retry_at,
     maxMessageId: row.max_message_id || null,
     pinned: Boolean(row.pinned),
@@ -530,7 +532,7 @@ export function registerContentRoutes(app, ctx) {
       ),
       pool.query(
         `SELECT id, status, topic, title, publish_at, media_path, media_mime,
-                error, retry_at, video_meta
+                error, retry_at, video_meta, upload_progress, upload_stage
          FROM content_posts
          WHERE channel_id = $1 AND ctype = 'video'
            AND status IN ('planned', 'ready', 'generating', 'sending')
@@ -571,6 +573,8 @@ export function registerContentRoutes(app, ctx) {
       fallbackReason: row.video_meta?.reason || null,
       error: row.error || null,
       retryAt: row.retry_at || null,
+      uploadProgress: Number(row.upload_progress || 0),
+      uploadStage: row.upload_stage || '',
     }));
     return {
       channelId,
