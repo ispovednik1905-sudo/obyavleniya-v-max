@@ -36,6 +36,10 @@ const queueTarget = Math.max(1, Number(process.env.TORRENT_QUEUE_TARGET) || 3);
 const minSeeders = Math.max(1, Number(process.env.TORRENT_MIN_SEEDERS) || 5);
 const autoFillIntervalMs = Math.max(60000, Number(process.env.TORRENT_AUTO_FILL_INTERVAL_MS) || 300000);
 const autoFillChannelId = Number(process.env.TORRENT_CHANNEL_ID || 0);
+const autoFillFallbackQueries = String(process.env.TORRENT_AUTO_QUERIES || '')
+  .split(/[\n,;]+/)
+  .map((query) => query.trim())
+  .filter(Boolean);
 
 const redisConnection = createRedisConnection(config);
 const queueConnection = createRedisConnection(config);
@@ -271,9 +275,10 @@ async function autoFillTorrents() {
   if (ready >= queueTarget) return;
   const needed = queueTarget - ready;
   const topics = await loadVideoTopics(Math.max(needed + 2, 5));
-  if (!topics.length) return;
+  const queries = [...new Set([...topics, ...autoFillFallbackQueries])];
+  if (!queries.length) return;
   let added = 0;
-  for (const topic of topics) {
+  for (const topic of queries) {
     if (added >= needed || stopping) break;
     let searchResult;
     try {
