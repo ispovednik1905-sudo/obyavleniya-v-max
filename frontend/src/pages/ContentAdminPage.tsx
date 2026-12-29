@@ -10,6 +10,7 @@ import {
   getContentNotifications,
   getContentPost,
   getContentPosts,
+  getContentVideoStatus,
   markContentNotificationsRead,
   publishContentPost,
   regenerateContentImage,
@@ -22,6 +23,7 @@ import {
   updateContentChannel,
   updateContentPost,
   uploadContentScreenshot,
+  type ContentVideoStatus,
   type TorrentSearchResponse,
   type TorrentSearchResult,
 } from '../api';
@@ -329,6 +331,10 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const [detail, setDetail] = useState<ContentPostDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [videoStatus, setVideoStatus] = useState<ContentVideoStatus | null>(null);
+  const [videoStatusLoading, setVideoStatusLoading] = useState(false);
+  const [videoStatusError, setVideoStatusError] = useState<string | null>(null);
   const [videoTestQuery, setVideoTestQuery] = useState('');
   const [videoTestBusy, setVideoTestBusy] = useState(false);
   const [videoTestResult, setVideoTestResult] = useState<{
@@ -403,6 +409,27 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
     [token, channelId, month]
   );
 
+  const loadVideoStatus = useCallback(async () => {
+    if (!channelId) return;
+    setVideoStatusLoading(true);
+    setVideoStatusError(null);
+    try {
+      const result = await getContentVideoStatus(token, channelId);
+      setVideoStatus(result);
+    } catch (cause) {
+      setVideoStatusError(localizeError(cause, 'errors.default'));
+    } finally {
+      setVideoStatusLoading(false);
+    }
+  }, [token, channelId]);
+
+  useEffect(() => {
+    if (!channelId) return undefined;
+    void loadVideoStatus();
+    const timer = window.setInterval(() => void loadVideoStatus(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [channelId, loadVideoStatus]);
+
   const loadDetail = useCallback(
     async (postId: number, options: { silent?: boolean } = {}) => {
       if (!options.silent) setDetailLoading(true);
@@ -414,7 +441,9 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
         setFormTitle(post.title);
         setFormText(post.text);
         setFormCtype(post.ctype);
+        if (!options.silent) setDetailLoading(false);
         if (post.hasMedia) {
+          setMediaLoading(true);
           try {
             const blob = await fetchContentPostMedia(token, postId);
             const url = URL.createObjectURL(blob);
@@ -427,8 +456,11 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
               if (previous) URL.revokeObjectURL(previous);
               return null;
             });
+          } finally {
+            setMediaLoading(false);
           }
         } else {
+          setMediaLoading(false);
           setMediaUrl((previous) => {
             if (previous) URL.revokeObjectURL(previous);
             return null;
@@ -556,6 +588,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
 
   function closePost() {
     setDetail(null);
+    setMediaLoading(false);
     setMediaUrl((previous) => {
       if (previous) URL.revokeObjectURL(previous);
       return null;
@@ -1064,7 +1097,9 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
           </p>
           <div className="content-media">
             <strong>{t('content.post.media')}</strong>
-            {mediaUrl ? (
+            {mediaLoading ? (
+              <p className="muted">{t('content.post.mediaLoading')}</p>
+            ) : mediaUrl ? (
               String(detail.mediaMime || '').startsWith('video/') ? (
                 <video src={mediaUrl} controls muted playsInline />
               ) : (
@@ -1092,6 +1127,102 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
               </ul>
             )}
           </div>
+        </div>
+      ) : null}
+
+      {section === 'posts' && !detail ? (
+        <div className="content-card">
+          <div className="content-card-head">
+            <h3>{t('content.videoStatus.title')}</h3>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={videoStatusLoading}
+              onClick={() => void loadVideoStatus()}
+            >
+              {videoStatusLoading ? t('common.loading') : t('content.videoStatus.refresh')}
+            </button>
+          </div>
+          {videoStatusError ? <p className="error">{videoStatusError}</p> : null}
+          {videoStatus ? (
+            <>
+              <p className="muted">
+                {t('content.videoStatus.summary', {
+                  ready: videoStatus.counts.ready,
+                  target: videoStatus.counts.target,
+                  assigned: videoStatus.counts.assigned,
+                  height: videoStatus.settings.videoMaxHeight,
+                  mode: videoStatus.settings.videoDownloadMode,
+                })}
+              </p>
+              <h4>{t('content.videoStatus.queueTitle', { count: videoStatus.queue.length })}</h4>
+              {videoStatus.queue.length === 0 ? (
+                <p className="muted">{t('content.videoStatus.queueEmpty')}</p>
+              ) : (
+                <table className="content-table">
+                  <thead>
+                    <tr>
+                      <th>{t('content.videoStatus.col.title')}</th>
+                      <th>{t('content.videoStatus.col.status')}</th>
+                      <th>{t('content.videoStatus.col.source')}</th>
+                      <th>{t('content.videoStatus.col.duration')}</th>
+                      <th>{t('content.videoStatus.col.compression')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {videoStatus.queue.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.title || `#${item.id}`}</td>
+                        <td>{t(`content.videoStatus.status.${item.status}` as const)}</td>
+                        <td>{item.sourceSite || '—'}</td>
+                        <td>{item.durationSeconds ? `${Math.round(item.durationSeconds)} c` : '—'}</td>
+                        <td>
+                          {item.compression
+                            ? `${item.compression.height || '—'}p · ${item.compression.passes || 0} pass · ${formatBytes(item.compression.size) || '—'}`
+                            : item.mediaMime || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <h4>{t('content.videoStatus.postsTitle', { count: videoStatus.posts.length })}</h4>
+              {videoStatus.posts.length === 0 ? (
+                <p className="muted">{t('content.videoStatus.postsEmpty')}</p>
+              ) : (
+                <table className="content-table">
+                  <thead>
+                    <tr>
+                      <th>{t('content.videoStatus.col.publishAt')}</th>
+                      <th>{t('content.videoStatus.col.topic')}</th>
+                      <th>{t('content.videoStatus.col.status')}</th>
+                      <th>{t('content.videoStatus.col.video')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {videoStatus.posts.map((post) => (
+                      <tr key={post.id}>
+                        <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
+                        <td>{post.topic}</td>
+                        <td>{post.status}</td>
+                        <td>
+                          {post.hasVideo
+                            ? t('content.videoStatus.hasVideo')
+                            : post.fallback
+                              ? t('content.videoStatus.fallback')
+                              : post.error
+                                ? t('content.videoStatus.waitingRetry', { error: post.error })
+                                : t('content.videoStatus.waiting')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          ) : videoStatusLoading ? (
+            <p className="muted">{t('common.loading')}</p>
+          ) : null}
         </div>
       ) : null}
 

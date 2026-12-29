@@ -357,6 +357,70 @@ export async function searchContentVideoQueue(
   });
 }
 
+export type ContentVideoStatusItem = {
+  id: number;
+  status: string;
+  postId: number | null;
+  sourceSite: string;
+  sourceUrl: string;
+  title: string;
+  durationSeconds: number | null;
+  mediaMime: string | null;
+  compression: {
+    size?: number;
+    codec?: string;
+    height?: number;
+    passes?: number;
+    attempts?: number;
+    durationMs?: number;
+  } | null;
+  error: string | null;
+  updatedAt: string;
+};
+
+export type ContentVideoStatusPost = {
+  id: number;
+  status: string;
+  topic: string;
+  title: string;
+  publishAt: string | null;
+  hasVideo: boolean;
+  hasMedia: boolean;
+  mediaMime: string | null;
+  fallback: boolean;
+  fallbackReason: string | null;
+  error: string | null;
+  retryAt: string | null;
+};
+
+export type ContentVideoStatus = {
+  channelId: number;
+  settings: {
+    videoPostsPerDay: number;
+    videoDownloadMode: string;
+    videoMaxSeconds: number;
+    videoTranscribeSeconds: number;
+    videoMaxHeight: number;
+    videoQueueTarget: number;
+  };
+  counts: {
+    ready: number;
+    assigned: number;
+    failed: number;
+    target: number;
+  };
+  queue: ContentVideoStatusItem[];
+  posts: ContentVideoStatusPost[];
+};
+
+export async function getContentVideoStatus(
+  token: string | null,
+  channelId: number
+): Promise<ContentVideoStatus> {
+  const params = new URLSearchParams({ channelId: String(channelId) });
+  return adminRequest(token, `/admin/content/video/status?${params.toString()}`);
+}
+
 export type TorrentSearchResult = {
   source: string;
   provider: string;

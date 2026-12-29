@@ -510,6 +510,84 @@ export function registerContentRoutes(app, ctx) {
     return result.ok ? { ok: true, item: { id: Number(result.item.id), title: result.item.title, relevanceScore: Number(result.item.relevance_score), translated: Boolean(result.item.translated), language: result.item.language } } : result;
   });
 
+  app.get('/api/admin/content/video/status', async (request) => {
+    await admin(request);
+    const channelId = Number(request.query?.channelId);
+    if (!Number.isInteger(channelId) || channelId <= 0) {
+      throw appErrors.validationField('channelId', 'channelId is required');
+    }
+    const channel = await loadChannel(pool, channelId);
+    if (!channel) throw appErrors.contentChannelNotFound();
+    const [queueResult, postsResult] = await Promise.all([
+      pool.query(
+        `SELECT id, status, post_id, source_site, source_url, title, duration_seconds,
+                media_path, media_mime, video_meta, error, updated_at
+         FROM content_video_queue
+         WHERE channel_id = $1
+         ORDER BY id DESC
+         LIMIT 50`,
+        [channelId]
+      ),
+      pool.query(
+        `SELECT id, status, topic, title, publish_at, media_path, media_mime,
+                error, retry_at, video_meta
+         FROM content_posts
+         WHERE channel_id = $1 AND ctype = 'video'
+           AND status IN ('planned', 'ready', 'generating', 'sending')
+         ORDER BY publish_at ASC NULLS LAST, id ASC
+         LIMIT 40`,
+        [channelId]
+      ),
+    ]);
+    const queue = queueResult.rows.map((row) => ({
+      id: Number(row.id),
+      status: row.status,
+      postId: row.post_id ? Number(row.post_id) : null,
+      sourceSite: row.source_site || '',
+      sourceUrl: row.source_url || '',
+      title: row.title || '',
+      durationSeconds: row.duration_seconds === null ? null : Number(row.duration_seconds),
+      mediaMime: row.media_mime || null,
+      compression: row.video_meta?.compression || null,
+      error: row.error || null,
+      updatedAt: row.updated_at,
+    }));
+    const counts = {
+      ready: queue.filter((item) => item.status === 'ready').length,
+      assigned: queue.filter((item) => item.status === 'assigned').length,
+      failed: queue.filter((item) => item.status === 'failed').length,
+    };
+    const target = Number(process.env.VIDEO_QUEUE_TARGET) || Math.max(3, Number(channel.video_posts_per_day) || 1);
+    const posts = postsResult.rows.map((row) => ({
+      id: Number(row.id),
+      status: row.status,
+      topic: row.topic || '',
+      title: row.title || '',
+      publishAt: row.publish_at,
+      hasVideo: String(row.media_mime || '').startsWith('video/'),
+      hasMedia: Boolean(row.media_path),
+      mediaMime: row.media_mime || null,
+      fallback: Boolean(row.video_meta?.fallback),
+      fallbackReason: row.video_meta?.reason || null,
+      error: row.error || null,
+      retryAt: row.retry_at || null,
+    }));
+    return {
+      channelId,
+      settings: {
+        videoPostsPerDay: Number(channel.video_posts_per_day ?? 1),
+        videoDownloadMode: channel.video_download_mode || 'clip',
+        videoMaxSeconds: Number(channel.video_max_seconds ?? 600),
+        videoTranscribeSeconds: Number(channel.video_transcribe_seconds ?? 40),
+        videoMaxHeight: Number(process.env.VIDEO_MAX_HEIGHT) || 360,
+        videoQueueTarget: target,
+      },
+      counts: { ...counts, target },
+      queue: queue.filter((item) => item.status === 'ready' || item.status === 'assigned' || item.status === 'failed'),
+      posts,
+    };
+  });
+
   app.get('/api/admin/content/torrents/search', async (request) => {
     await admin(request);
     const query = String(request.query?.q || request.query?.query || '').trim();
