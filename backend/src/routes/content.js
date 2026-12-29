@@ -22,6 +22,7 @@ import { normalizeSlots, publishRecurringNow } from '../recurring.js';
 import { refreshRecurringLink } from '../link-preview.js';
 import { testVideoSearch } from '../content/video.js';
 import { analyzeUrlForChannel, searchQueueVideo } from '../content/video-first.js';
+import { fetchNewsItems, newsFeeds } from '../content/news.js';
 import { downloadTorrent, searchTorrents } from '../torrent-search.js';
 import {
   loadChannel,
@@ -592,6 +593,13 @@ export function registerContentRoutes(app, ctx) {
     };
   });
 
+  app.get('/api/admin/content/news', async (request) => {
+    await admin(request);
+    const limit = Math.min(50, Math.max(1, Number(request.query?.limit) || 20));
+    const items = await fetchNewsItems({ limit });
+    return { feeds: newsFeeds(), items };
+  });
+
   app.get('/api/admin/content/torrents/search', async (request) => {
     await admin(request);
     const query = String(request.query?.q || request.query?.query || '').trim();
@@ -741,6 +749,75 @@ export function registerContentRoutes(app, ctx) {
       return { post: postListResponse(updated.post), republishQueued: updated.republish };
     }
   );
+
+  app.post('/api/admin/content/posts/:id/assign-video', async (request, reply) => {
+    const authInfo = await admin(request);
+    const postId = Number(request.params.id);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const videoQueueId = Number(body.videoQueueId || body.queueId);
+    if (!Number.isInteger(videoQueueId) || videoQueueId <= 0) {
+      throw appErrors.validationField('videoQueueId', 'videoQueueId is required');
+    }
+    const post = await loadPostWithChannel(pool, postId);
+    if (!post) throw appErrors.contentPostNotFound();
+    if (post.status === 'generating' || post.status === 'sending') throw appErrors.contentPostBusy();
+    if (post.status === 'cancelled') {
+      return reply.code(409).send({ code: 'content.post_cancelled', message: 'Post is cancelled' });
+    }
+    if (!config.plusvibeApiKey) throw appErrors.contentProviderNotConfigured();
+    const db = await pool.connect();
+    let assigned;
+    try {
+      await db.query('BEGIN');
+      const queueItem = await db.query(
+        `SELECT * FROM content_video_queue
+         WHERE id = $1 AND channel_id = $2 AND status = 'ready'
+         FOR UPDATE`,
+        [videoQueueId, post.channel_id]
+      );
+      if (!queueItem.rows[0]) {
+        throw fail('content.video_not_ready', 409, 'Video is not available in ready queue');
+      }
+      assigned = queueItem.rows[0];
+      await db.query(
+        `UPDATE content_video_queue SET status = 'ready', post_id = NULL, updated_at = NOW()
+         WHERE post_id = $1 AND id <> $2 AND status = 'assigned'`,
+        [postId, videoQueueId]
+      );
+      await db.query(
+        `UPDATE content_video_queue SET status = 'assigned', post_id = $2, updated_at = NOW()
+         WHERE id = $1`,
+        [videoQueueId, postId]
+      );
+      await db.query(
+        `UPDATE content_posts
+         SET ctype = 'video', media_path = $2, media_mime = $3, media_width = $4, media_height = $5,
+             video_meta = $6::jsonb, status = 'planned', error = NULL, retry_at = NULL,
+             upload_progress = 0, upload_stage = '', updated_at = NOW()
+         WHERE id = $1`,
+        [
+          postId,
+          assigned.media_path,
+          assigned.media_mime || 'video/mp4',
+          assigned.media_width || null,
+          assigned.media_height || null,
+          JSON.stringify(assigned.video_meta || {}),
+        ]
+      );
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
+    await enqueueContentGenerate(queue, { postId });
+    await logAction(authInfo, 'content.post.assign_video', 'content_post', postId, {
+      videoQueueId,
+      videoTitle: assigned.title || '',
+    });
+    return reply.code(202).send({ queued: true, videoQueueId, title: assigned.title || '' });
+  });
 
   app.post('/api/admin/content/posts/:id/regenerate', async (request, reply) => {
     const authInfo = await admin(request);

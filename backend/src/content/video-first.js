@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createPlusVibeClient } from './plusvibe.js';
 import { analyzeVideoSpeech } from './audio-analysis.js';
+import { fetchNewsItems } from './news.js';
 import {
   downloadVideoCandidate,
   testVideoSearch,
@@ -33,6 +34,9 @@ function channelBrief(channel) {
 
 export async function generateBriefQueries(ctx, channel) {
   const fallback = ['artificial intelligence technology', 'business automation technology', 'robot technology', 'office productivity ai'];
+  const newsQueries = (await fetchNewsItems({ limit: 6 }).catch(() => []))
+    .slice(0, 2)
+    .map((item) => item.title);
   try {
     if (!ctx.plusvibe) ctx.plusvibe = createPlusVibeClient({ config: ctx.config });
     const result = await ctx.plusvibe.chatJson({
@@ -52,11 +56,11 @@ export async function generateBriefQueries(ctx, channel) {
     const list = Array.isArray(result?.obj?.queries)
       ? result.obj.queries.map((item) => String(item || '').trim()).filter(Boolean)
       : [];
-    if (list.length) return list.slice(0, 4);
+    if (list.length) return [...new Set([...newsQueries, ...list])].slice(0, 3);
   } catch {
     // fallback below
   }
-  return fallback;
+  return [...new Set([...newsQueries, ...fallback])].slice(0, 3);
 }
 
 async function extractFrame(filePath, outputPath, atSeconds) {
@@ -244,7 +248,7 @@ export async function searchQueueVideo(ctx, channel) {
     await ctx.pool.query('SELECT source_url FROM content_video_queue WHERE channel_id = $1', [channel.id])
   ).rows.map((row) => row.source_url);
   let lastReason = 'no_candidates';
-  for (const query of queries.slice(0, 2)) {
+  for (const query of queries.slice(0, 3)) {
     const search = await testVideoSearch(ctx, {
       channel,
       query,

@@ -347,6 +347,17 @@ export async function analyzeContentVideo(
   });
 }
 
+export async function assignContentVideo(
+  token: string | null,
+  postId: number,
+  videoQueueId: number
+): Promise<{ queued: true; videoQueueId: number; title: string }> {
+  return adminRequest(token, `/admin/content/posts/${postId}/assign-video`, {
+    method: 'POST',
+    body: JSON.stringify({ videoQueueId }),
+  });
+}
+
 export async function searchContentVideoQueue(
   token: string | null,
   channelId: number
