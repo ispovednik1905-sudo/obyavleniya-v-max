@@ -313,7 +313,16 @@ export async function videoQueueTick(ctx) {
           )
         ).rows[0]?.count || 0
       );
-      const target = Math.max(1, Math.min(4, Number(channel.video_posts_per_day) || 1));
+      const configuredTarget = Number(process.env.VIDEO_QUEUE_TARGET);
+      const target = Math.max(
+        1,
+        Math.min(
+          4,
+          Number.isFinite(configuredTarget) && configuredTarget > 0
+            ? configuredTarget
+            : Math.max(3, Number(channel.video_posts_per_day) || 1)
+        )
+      );
       if (count >= target) continue;
       const result = await searchQueueVideo(ctx, channel);
       if (result.ok) summary.queued += 1;

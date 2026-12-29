@@ -63,6 +63,8 @@ test('compression plan uses 85-90% budget and auto height', () => {
   const clip = computeCompressionPlan(4914, { maxBytes, maxSeconds: 120 });
   assert.equal(clip.durationSec, 120);
   assert.equal(clip.height, 1080);
+  const degraded = computeCompressionPlan(600, { maxBytes, maxHeight: 360 });
+  assert.equal(degraded.height, 360);
 });
 
 test('video queries and attribution helpers', () => {

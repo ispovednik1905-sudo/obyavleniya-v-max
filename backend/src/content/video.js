@@ -469,9 +469,20 @@ async function transcodeVideo(inputPath, outputPath, maxSeconds) {
   await execFileAsync('ffmpeg', args, { timeout: 2_700_000, maxBuffer: 10 * 1024 * 1024 });
 }
 
+function compressionMaxHeight() {
+  const value = Number(process.env.VIDEO_MAX_HEIGHT);
+  return Number.isFinite(value) && value >= 240 ? Math.min(2160, Math.floor(value)) : 360;
+}
+
 export function computeCompressionPlan(
   duration,
-  { maxBytes = MAX_VIDEO_BYTES, maxSeconds = 0, budgetRatio = 0.87, minVideoKbps = 16 } = {}
+  {
+    maxBytes = MAX_VIDEO_BYTES,
+    maxSeconds = 0,
+    budgetRatio = 0.87,
+    minVideoKbps = 16,
+    maxHeight = 1080,
+  } = {}
 ) {
   const rawDuration = Math.max(1, Number(duration) || 60);
   const durationSec = maxSeconds > 0 ? Math.min(rawDuration, Number(maxSeconds)) : rawDuration;
@@ -480,7 +491,8 @@ export function computeCompressionPlan(
   const audioKbps = budgetKbps >= 400 ? 64 : budgetKbps >= 180 ? 48 : budgetKbps >= 100 ? 32 : 16;
   const videoKbps = Math.max(minVideoKbps, budgetKbps - audioKbps);
   const totalKbps = videoKbps + audioKbps;
-  const height = durationSec > 3600 ? 360 : durationSec > 1800 ? 480 : durationSec > 900 ? 720 : 1080;
+  const autoHeight = durationSec > 3600 ? 360 : durationSec > 1800 ? 480 : durationSec > 900 ? 720 : 1080;
+  const height = Math.min(autoHeight, Math.max(240, Number(maxHeight) || 1080));
   return { durationSec, budgetBytes, budgetKbps, totalKbps, videoKbps, audioKbps, height };
 }
 
@@ -518,7 +530,11 @@ async function compressVideoToLimit(
   outputPath,
   { duration, maxSeconds = 0, maxBytes = MAX_VIDEO_BYTES, sourceBytes = null }
 ) {
-  const plan = computeCompressionPlan(duration, { maxBytes, maxSeconds });
+  const plan = computeCompressionPlan(duration, {
+    maxBytes,
+    maxSeconds,
+    maxHeight: compressionMaxHeight(),
+  });
   const startedAt = Date.now();
   const audioKbps = plan.audioKbps;
   let videoKbps = plan.videoKbps;
