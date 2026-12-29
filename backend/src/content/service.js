@@ -9,6 +9,7 @@ import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
 import { appendVideoAttribution, videoSettingsFromChannel } from './video.js';
 import { consumeQueuedVideo } from './video-first.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
+import { fetchNewsItems } from './news.js';
 import {
   autoFormatContentText,
   hasContentHtml,
@@ -230,11 +231,27 @@ async function generateTopicsForSlots(ctx, { channel, month, count, firstIsManif
     attempts += 1;
     const remaining = count - topics.length;
     const batchCount = Math.min(PLAN_BATCH_SIZE, remaining);
-    const userText = renderTemplate(channel.plan_user_template, {
+    const baseUserText = renderTemplate(channel.plan_user_template, {
       month,
       count: batchCount,
       avoid: avoid.length ? avoid.slice(-40).join('; ') : '-',
     });
+    let newsContext = '';
+    if (attempts === 1) {
+      try {
+        const newsItems = await fetchNewsItems({ limit: 15 });
+        if (newsItems.length) {
+          newsContext =
+            '\n\nСвежие новости из RSS (кандидаты для рубрики «Новости и анонсы»; используй как поводы, не выдумывай детали):\n' +
+            newsItems
+              .map((item) => `- [${item.source}] ${item.title}${item.link ? ` (${item.link})` : ''}`)
+              .join('\n');
+        }
+      } catch {
+        newsContext = '';
+      }
+    }
+    const userText = `${baseUserText}${newsContext}`;
     const result = await client.chatJson({
       model,
       messages: [

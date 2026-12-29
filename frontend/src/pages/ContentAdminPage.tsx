@@ -16,6 +16,7 @@ import {
   regenerateContentImage,
   regenerateContentPost,
   analyzeContentVideo,
+  assignContentVideo,
   downloadAdminTorrent,
   searchAdminTorrents,
   searchContentVideoQueue,
@@ -335,6 +336,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const [videoStatus, setVideoStatus] = useState<ContentVideoStatus | null>(null);
   const [videoStatusLoading, setVideoStatusLoading] = useState(false);
   const [videoStatusError, setVideoStatusError] = useState<string | null>(null);
+  const [assignVideoId, setAssignVideoId] = useState('');
   const [videoTestQuery, setVideoTestQuery] = useState('');
   const [videoTestBusy, setVideoTestBusy] = useState(false);
   const [videoTestResult, setVideoTestResult] = useState<{
@@ -634,6 +636,24 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
     }
   }
 
+  async function handleAssignVideo() {
+    if (!detail || !assignVideoId) return;
+    if (!window.confirm(t('content.post.assignVideoConfirm'))) return;
+    setBusy('assign-video');
+    try {
+      await assignContentVideo(token, detail.id, Number(assignVideoId));
+      toastSuccess(t('content.post.assignVideoQueued'));
+      setAssignVideoId('');
+      await loadDetail(detail.id, { silent: true });
+      await loadPosts({ silent: true });
+      await loadVideoStatus();
+    } catch (cause) {
+      toastError(localizeError(cause, 'errors.default'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleRegenerateImage() {
     if (!detail) return;
     setBusy('regenerate-image');
@@ -833,6 +853,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
     failed: posts.filter((post) => post.status === 'failed').length,
   };
   const detailBusy = Boolean(detail && ['generating', 'sending'].includes(detail.status));
+  const readyVideos = (videoStatus?.queue || []).filter((item) => item.status === 'ready');
 
   return (
     <div className="content-admin">
@@ -1117,6 +1138,27 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
             ) : (
               <p className="muted">{t('content.post.noMedia')}</p>
             )}
+          </div>
+          <div className="content-plan-row">
+            <label>
+              {t('content.post.assignVideo')}
+              <select value={assignVideoId} onChange={(event) => setAssignVideoId(event.target.value)}>
+                <option value="">{t('content.post.assignVideoPlaceholder')}</option>
+                {readyVideos.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title || `#${item.id}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={!assignVideoId || detailBusy || busy === 'assign-video'}
+              onClick={() => void handleAssignVideo()}
+            >
+              {busy === 'assign-video' ? t('content.post.assigningVideo') : t('content.post.assignVideoSubmit')}
+            </button>
           </div>
           <div className="content-versions">
             <strong>{t('content.post.versions')}</strong>
