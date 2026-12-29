@@ -357,6 +357,70 @@ export async function searchContentVideoQueue(
   });
 }
 
+export type TorrentSearchResult = {
+  source: string;
+  provider: string;
+  id: string;
+  title: string;
+  sizeBytes: number;
+  sizeText?: string;
+  seeders: number;
+  leechers: number;
+  date: string;
+  category: string;
+  magnet: string;
+  torrentUrl: string;
+  downloadUrl?: string;
+  detailsUrl: string;
+  hash: string;
+  preferred: boolean;
+};
+
+export type TorrentSearchResponse = {
+  query: string;
+  results: TorrentSearchResult[];
+  errors: string[];
+  sources: {
+    torapi: 'ok' | 'error';
+    prowlarr: 'ok' | 'error';
+  };
+};
+
+export async function searchAdminTorrents(
+  token: string | null,
+  query: string,
+  limit = 20
+): Promise<TorrentSearchResponse> {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  return adminRequest(token, `/admin/content/torrents/search?${params.toString()}`);
+}
+
+export async function downloadAdminTorrent(
+  token: string | null,
+  body: {
+    source: string;
+    provider: string;
+    id: string;
+    title: string;
+    sizeBytes?: number;
+    magnet?: string;
+    torrentUrl?: string;
+  }
+): Promise<{
+  ok: true;
+  title: string;
+  source: string;
+  provider: string;
+  id: string;
+  usedMagnet: boolean;
+  hash: string;
+}> {
+  return adminRequest(token, '/admin/content/torrents/download', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export async function checkContentProvider(
   token: string | null,
   channelId: number

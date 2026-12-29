@@ -80,7 +80,14 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    environment: *backend-environment
+    environment:
+      <<: *backend-environment
+      TORAPI_URL: http://torapi:8443
+      PROWLARR_URL: http://prowlarr:9696
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY:-}
+      QBITTORRENT_URL: http://qbittorrent:8080
+      QBITTORRENT_USERNAME: ${QBITTORRENT_USERNAME:-admin}
+      QBITTORRENT_PASSWORD: ${QBITTORRENT_PASSWORD:-}
     ports:
       - "127.0.0.1:3001:3000"
     volumes:
@@ -133,7 +140,10 @@ services:
     command: ["node", "backend/src/compress-worker.js"]
     env_file:
       - .env
-    environment: *backend-environment
+    environment:
+      <<: *backend-environment
+      TORRENT_MAX_BYTES: ${TORRENT_MAX_BYTES:-262144000}
+      TORRENT_CHANNEL_ID: ${TORRENT_CHANNEL_ID:-}
     volumes:
       - ./data/media:/data/media
       - modelsdata:/app/models
@@ -146,6 +156,99 @@ services:
         condition: service_completed_successfully
         required: false
     mem_limit: 2048m
+    logging: *default-logging
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    profiles: ["torrent"]
+    restart: unless-stopped
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Moscow
+      WEBUI_PORT: 8080
+    ports:
+      - "127.0.0.1:8088:8080"
+    volumes:
+      - ./data/qbittorrent:/config
+      - ./data/torrents:/downloads
+    mem_limit: 512m
+    logging: *default-logging
+
+  monitorrent:
+    image: werwolfby/monitorrent:1.4.0
+    profiles: ["torrent"]
+    restart: unless-stopped
+    environment:
+      MONITORRENT_DB_PATH: /data/monitorrent.db
+      TZ: Europe/Moscow
+    ports:
+      - "127.0.0.1:6687:6687"
+    volumes:
+      - ./data/monitorrent:/data
+    depends_on:
+      - qbittorrent
+    mem_limit: 1024m
+    logging: *default-logging
+
+  torapi:
+    image: lifailon/torapi:latest
+    profiles: ["torrent"]
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Moscow
+      PROXY_ADDRESS: ${TORAPI_PROXY_ADDRESS:-}
+      PROXY_PORT: ${TORAPI_PROXY_PORT:-}
+      USERNAME: ${TORAPI_PROXY_USERNAME:-}
+      PASSWORD: ${TORAPI_PROXY_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8444:8443"
+    mem_limit: 256m
+    logging: *default-logging
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    profiles: ["torrent"]
+    restart: unless-stopped
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Europe/Moscow
+    ports:
+      - "127.0.0.1:9696:9696"
+    volumes:
+      - ./data/prowlarr:/config
+    mem_limit: 512m
+    logging: *default-logging
+
+  torrent-bridge:
+    image: obyavleniya-max-worker:${IMAGE_TAG:-latest}
+    profiles: ["torrent"]
+    restart: unless-stopped
+    command: ["node", "backend/src/torrent-bridge.js"]
+    env_file:
+      - .env
+    environment:
+      <<: *backend-environment
+      QBITTORRENT_URL: http://qbittorrent:8080
+      QBITTORRENT_USERNAME: ${QBITTORRENT_USERNAME:-admin}
+      QBITTORRENT_PASSWORD: ${QBITTORRENT_PASSWORD:-}
+      TORRENT_DOWNLOAD_DIR: /downloads
+      TORRENT_MEDIA_DIR: /data/media
+      TORRENT_MAX_BYTES: ${TORRENT_MAX_BYTES:-262144000}
+      TORRENT_POLL_INTERVAL_MS: ${TORRENT_POLL_INTERVAL_MS:-30000}
+      TORRENT_CHANNEL_ID: ${TORRENT_CHANNEL_ID:-}
+      TORRENT_LICENSE: ${TORRENT_LICENSE:-unknown}
+      QBITTORRENT_TAG: ${QBITTORRENT_TAG:-obyavleniya-max}
+    volumes:
+      - ./data/media:/data/media
+      - ./data/torrents:/downloads
+    depends_on:
+      redis:
+        condition: service_healthy
+      qbittorrent:
+        condition: service_started
+    mem_limit: 256m
     logging: *default-logging
 
 volumes:

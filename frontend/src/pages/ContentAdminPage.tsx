@@ -15,11 +15,15 @@ import {
   regenerateContentImage,
   regenerateContentPost,
   analyzeContentVideo,
+  downloadAdminTorrent,
+  searchAdminTorrents,
   searchContentVideoQueue,
   testContentVideoSearch,
   updateContentChannel,
   updateContentPost,
   uploadContentScreenshot,
+  type TorrentSearchResponse,
+  type TorrentSearchResult,
 } from '../api';
 import { errorText, localizeError, t } from '../i18n/ru';
 import type {
@@ -276,6 +280,24 @@ function formatDateTime(value: string | null | undefined, timeZone?: string): st
   }
 }
 
+function formatBytes(value: number | null | undefined): string {
+  const bytes = Number(value) || 0;
+  if (bytes <= 0) return '';
+  const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  const rounded = unit === 0 || size >= 10 ? Math.round(size) : size.toFixed(1);
+  return `${rounded} ${units[unit]}`;
+}
+
+function torrentKey(item: TorrentSearchResult): string {
+  return `${item.source}:${item.provider}:${item.id}`;
+}
+
 function notificationParams(params: Record<string, unknown>): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(params || {})) {
@@ -327,6 +349,13 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const [videoAnalyzeResult, setVideoAnalyzeResult] = useState<Record<string, unknown> | null>(null);
   const [videoQueueBusy, setVideoQueueBusy] = useState(false);
   const [videoQueueResult, setVideoQueueResult] = useState<Record<string, unknown> | null>(null);
+  const [torrentQuery, setTorrentQuery] = useState('');
+  const [torrentSearchBusy, setTorrentSearchBusy] = useState(false);
+  const [torrentSearchError, setTorrentSearchError] = useState<string | null>(null);
+  const [torrentSearchResult, setTorrentSearchResult] = useState<TorrentSearchResponse | null>(null);
+  const [torrentDownloadingKey, setTorrentDownloadingKey] = useState<string | null>(null);
+  const [torrentDownloadMessage, setTorrentDownloadMessage] = useState<string | null>(null);
+  const [torrentDownloadError, setTorrentDownloadError] = useState<string | null>(null);
   const [formTopic, setFormTopic] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formText, setFormText] = useState('');
@@ -687,6 +716,58 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
       toastError(localizeError(cause, 'errors.default'));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function handleTorrentSearch() {
+    const query = torrentQuery.trim();
+    if (!query) return;
+    setTorrentSearchBusy(true);
+    setTorrentSearchError(null);
+    setTorrentDownloadMessage(null);
+    setTorrentDownloadError(null);
+    try {
+      const result = await searchAdminTorrents(token, query, 20);
+      setTorrentSearchResult(result);
+    } catch (cause) {
+      setTorrentSearchError(localizeError(cause, 'errors.default'));
+      setTorrentSearchResult(null);
+    } finally {
+      setTorrentSearchBusy(false);
+    }
+  }
+
+  async function handleTorrentDownload(item: TorrentSearchResult) {
+    const key = torrentKey(item);
+    if (!window.confirm(t('content.torrents.downloadConfirm', { title: item.title }))) return;
+    setTorrentDownloadingKey(key);
+    setTorrentDownloadError(null);
+    setTorrentDownloadMessage(null);
+    try {
+      const result = await downloadAdminTorrent(token, {
+        source: item.source,
+        provider: item.provider,
+        id: item.id,
+        title: item.title,
+        sizeBytes: item.sizeBytes || undefined,
+        magnet: item.magnet || undefined,
+        torrentUrl: item.torrentUrl || undefined,
+      });
+      const message = t(
+        result.usedMagnet ? 'content.torrents.downloadedMagnet' : 'content.torrents.downloaded',
+        {
+          title: result.title || item.title,
+          hash: result.hash || item.hash || '',
+        }
+      );
+      setTorrentDownloadMessage(message);
+      toastSuccess(message);
+    } catch (cause) {
+      const message = localizeError(cause, 'errors.default');
+      setTorrentDownloadError(message);
+      toastError(message);
+    } finally {
+      setTorrentDownloadingKey(null);
     }
   }
 
@@ -1626,6 +1707,106 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                     </li>
                   ))}
                 </ul>
+              )}
+            </div>
+          ) : null}
+
+          <h3>{t('content.torrents.title')}</h3>
+          <div className="content-plan-row">
+            <label>
+              {t('content.torrents.query')}
+              <input
+                value={torrentQuery}
+                onChange={(event) => setTorrentQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void handleTorrentSearch();
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={torrentSearchBusy || !torrentQuery.trim()}
+              onClick={() => void handleTorrentSearch()}
+            >
+              {torrentSearchBusy ? t('content.torrents.searching') : t('content.torrents.search')}
+            </button>
+          </div>
+          {torrentSearchError ? <p className="error">{torrentSearchError}</p> : null}
+          {torrentDownloadMessage ? <p className="success">{torrentDownloadMessage}</p> : null}
+          {torrentDownloadError ? <p className="error">{torrentDownloadError}</p> : null}
+          {torrentSearchResult ? (
+            <div className="content-card">
+              <small>
+                {t('content.torrents.sources', {
+                  torapi: t(
+                    torrentSearchResult.sources.torapi === 'ok'
+                      ? 'content.torrents.sourceOk'
+                      : 'content.torrents.sourceError'
+                  ),
+                  prowlarr: t(
+                    torrentSearchResult.sources.prowlarr === 'ok'
+                      ? 'content.torrents.sourceOk'
+                      : 'content.torrents.sourceError'
+                  ),
+                })}
+              </small>
+              {torrentSearchResult.errors.length ? (
+                <small className="error">
+                  {t('content.torrents.errors')} {torrentSearchResult.errors.join('; ')}
+                </small>
+              ) : null}
+              {torrentSearchResult.results.length === 0 ? (
+                <p className="muted">{t('content.torrents.empty')}</p>
+              ) : (
+                <table className="content-table">
+                  <thead>
+                    <tr>
+                      <th>{t('content.torrents.col.title')}</th>
+                      <th>{t('content.torrents.col.source')}</th>
+                      <th>{t('content.torrents.col.size')}</th>
+                      <th>{t('content.torrents.col.seeders')}</th>
+                      <th>{t('content.torrents.col.category')}</th>
+                      <th>{t('content.torrents.col.actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {torrentSearchResult.results.map((item) => {
+                      const key = torrentKey(item);
+                      return (
+                        <tr key={key}>
+                          <td>
+                            {item.preferred ? (
+                              <span className="badge">{t('content.torrents.preferred')}</span>
+                            ) : null}{' '}
+                            {item.title}
+                          </td>
+                          <td>
+                            {item.source} / {item.provider}
+                          </td>
+                          <td>{formatBytes(item.sizeBytes) || item.sizeText || '—'}</td>
+                          <td>{item.seeders}</td>
+                          <td>{item.category || '—'}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={torrentDownloadingKey !== null}
+                              onClick={() => void handleTorrentDownload(item)}
+                            >
+                              {torrentDownloadingKey === key
+                                ? t('content.torrents.downloading')
+                                : t('content.torrents.download')}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               )}
             </div>
           ) : null}
