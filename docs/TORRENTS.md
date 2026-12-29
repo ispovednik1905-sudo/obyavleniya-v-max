@@ -2,7 +2,7 @@
 
 Отдельный profile `torrent` в `docker-compose.yml`:
 
-- `qbittorrent` — Web UI/API на `127.0.0.1:8088`, файлы в `./data/torrents` (в контейнере `/downloads`), конфиг в `./data/qbittorrent`.
+- `qbittorrent` — Web UI/API на `127.0.0.1:8080`, файлы в `./data/torrents` (в контейнере `/downloads`), конфиг в `./data/qbittorrent`.
 - `torapi` — поиск/RSS по RuTracker, Kinozal, RuTor и NoNameClub, API на `127.0.0.1:8444`, внутри compose `http://torapi:8443`.
 - `prowlarr` — агрегатор трекеров с Torznab/API, Web UI на `127.0.0.1:9696`, конфиг в `./data/prowlarr`.
 - `monitorrent` — опциональный мониторинг тем, Web UI на `127.0.0.1:6687`, SQLite в `./data/monitorrent`.
@@ -56,7 +56,7 @@ docker compose --profile torrent up -d qbittorrent torapi prowlarr monitorrent t
 
 `torrent-bridge` обрабатывает только торренты с тегом `QBITTORRENT_TAG` (по умолчанию `obyavleniya-max`): backend ставит этот тег при добавлении через API. Обычный deploy без profile `torrent` эти сервисы не запускает.
 
-3. В qBittorrent (`http://127.0.0.1:8088`) смените пароль по умолчанию (временный пароль — в `docker compose logs qbittorrent`) и при необходимости установите search-плагины.
+3. В qBittorrent (`http://127.0.0.1:8080`) смените пароль по умолчанию (временный пароль — в `docker compose logs qbittorrent`) и при необходимости установите search-плагины.
 
 4. В Prowlarr (`http://127.0.0.1:9696`) добавьте индексаторы и скопируйте API Key в `PROWLARR_API_KEY`. Для qBittorrent-клиента и автозагрузки в Prowlarr можно указать `http://qbittorrent:8080`.
 
