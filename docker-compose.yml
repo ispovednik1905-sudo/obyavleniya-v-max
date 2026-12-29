@@ -11,6 +11,8 @@ x-backend-environment: &backend-environment
   DATABASE_URL: postgres://ads_user:${POSTGRES_PASSWORD}@postgres:5432/obyavleniya_max
   REDIS_URL: redis://redis:6379
   MEDIA_DIRECTORY: /data/media
+  VIDEO_MAX_HEIGHT: ${VIDEO_MAX_HEIGHT:-360}
+  VIDEO_QUEUE_TARGET: ${VIDEO_QUEUE_TARGET:-3}
   TRUST_PROXY: "1"
   TZ: Europe/Moscow
 
@@ -240,6 +242,10 @@ services:
       TORRENT_CHANNEL_ID: ${TORRENT_CHANNEL_ID:-}
       TORRENT_LICENSE: ${TORRENT_LICENSE:-unknown}
       QBITTORRENT_TAG: ${QBITTORRENT_TAG:-obyavleniya-max}
+      TORRENT_AUTO_FILL: ${TORRENT_AUTO_FILL:-1}
+      TORRENT_QUEUE_TARGET: ${TORRENT_QUEUE_TARGET:-3}
+      TORRENT_MIN_SEEDERS: ${TORRENT_MIN_SEEDERS:-5}
+      TORRENT_AUTO_FILL_INTERVAL_MS: ${TORRENT_AUTO_FILL_INTERVAL_MS:-300000}
     volumes:
       - ./data/media:/data/media
       - ./data/torrents:/downloads

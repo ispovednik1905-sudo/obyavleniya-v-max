@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from './config.js';
+import { createPool } from './db.js';
+import { downloadTorrent, searchTorrents } from './torrent-search.js';
 import {
   JOB_NAMES,
   createHeavyQueue,
@@ -16,8 +18,10 @@ import {
 } from './torrent-utils.js';
 
 const SEEN_KEY = 'torrent-bridge:seen';
+const AUTO_SEEN_KEY = 'torrent-bridge:auto-seen';
 const LOCK_TTL_SECONDS = 300;
 const config = loadConfig();
+const pool = createPool(config);
 const qbUrl = String(process.env.QBITTORRENT_URL || 'http://qbittorrent:8080').replace(/\/+$/, '');
 const qbUsername = String(process.env.QBITTORRENT_USERNAME || 'admin');
 const qbPassword = String(process.env.QBITTORRENT_PASSWORD || '');
@@ -27,12 +31,18 @@ const mediaDir = path.resolve(process.env.TORRENT_MEDIA_DIR || config.mediaDirec
 const maxBytes = parseTorrentMaxBytes(process.env.TORRENT_MAX_BYTES);
 const pollIntervalMs = Math.max(5000, Number(process.env.TORRENT_POLL_INTERVAL_MS) || 30000);
 const license = String(process.env.TORRENT_LICENSE || 'unknown');
+const autoFillEnabled = String(process.env.TORRENT_AUTO_FILL || '1') !== '0';
+const queueTarget = Math.max(1, Number(process.env.TORRENT_QUEUE_TARGET) || 3);
+const minSeeders = Math.max(1, Number(process.env.TORRENT_MIN_SEEDERS) || 5);
+const autoFillIntervalMs = Math.max(60000, Number(process.env.TORRENT_AUTO_FILL_INTERVAL_MS) || 300000);
+const autoFillChannelId = Number(process.env.TORRENT_CHANNEL_ID || 0);
 
 const redisConnection = createRedisConnection(config);
 const queueConnection = createRedisConnection(config);
 const heavyQueue = createHeavyQueue(queueConnection);
 let cookie = '';
 let stopping = false;
+let lastAutoFillAt = 0;
 
 function log(...args) {
   console.log(new Date().toISOString(), ...args);
@@ -226,6 +236,91 @@ async function tick() {
   }
 }
 
+function isVideoTorrentResult(item) {
+  const text = `${item?.title || ''} ${item?.category || ''}`.toLowerCase();
+  const videoMarker = /(видео|фильм|сериал|кино|мульт|клип|док|video|movie|tv|hd|web|bdrip|hdr|1080|720|480|360|mp4|mkv|avi|mov|трейлер|обзор)/;
+  const excluded = /(музык|песн|альбом|mp3|flac|книг|pdf|epub|игр|софт|программ|repack)/;
+  return videoMarker.test(text) && !excluded.test(text);
+}
+
+async function countReadyVideos() {
+  if (!autoFillChannelId) return 0;
+  const result = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM content_video_queue WHERE channel_id = $1 AND status = 'ready'",
+    [autoFillChannelId]
+  );
+  return Number(result.rows[0]?.count) || 0;
+}
+
+async function loadVideoTopics(limit = 8) {
+  if (!autoFillChannelId) return [];
+  const result = await pool.query(
+    `SELECT topic FROM content_posts
+     WHERE channel_id = $1 AND ctype = 'video' AND status = 'planned'
+       AND btrim(coalesce(topic, '')) <> ''
+     ORDER BY publish_at ASC NULLS LAST, id ASC
+     LIMIT $2`,
+    [autoFillChannelId, limit]
+  );
+  return result.rows.map((row) => String(row.topic || '').trim()).filter(Boolean);
+}
+
+async function autoFillTorrents() {
+  if (!autoFillEnabled || !autoFillChannelId) return;
+  const ready = await countReadyVideos();
+  if (ready >= queueTarget) return;
+  const needed = queueTarget - ready;
+  const topics = await loadVideoTopics(Math.max(needed + 2, 5));
+  if (!topics.length) return;
+  let added = 0;
+  for (const topic of topics) {
+    if (added >= needed || stopping) break;
+    let searchResult;
+    try {
+      searchResult = await searchTorrents(topic.slice(0, 120), { limit: 10, env: process.env });
+    } catch (error) {
+      log('AUTO_SEARCH_ERR', topic.slice(0, 60), error?.message || error);
+      continue;
+    }
+    const candidates = (searchResult.results || [])
+      .filter(
+        (item) =>
+          Number(item.sizeBytes) > 0 &&
+          Number(item.sizeBytes) <= maxBytes &&
+          Number(item.seeders) >= minSeeders &&
+          isVideoTorrentResult(item)
+      )
+      .sort((a, b) => b.seeders - a.seeders || a.sizeBytes - b.sizeBytes);
+    for (const item of candidates) {
+      if (added >= needed) break;
+      const key = item.hash || `${item.source}:${item.provider}:${item.id}`;
+      if (await redisConnection.sismember(AUTO_SEEN_KEY, key)) continue;
+      try {
+        await downloadTorrent(
+          {
+            source: item.source,
+            provider: item.provider,
+            id: item.id,
+            title: item.title,
+            sizeBytes: item.sizeBytes,
+            magnet: item.magnet || undefined,
+            torrentUrl: item.torrentUrl || undefined,
+          },
+          process.env
+        );
+        await redisConnection.sadd(AUTO_SEEN_KEY, key);
+        added += 1;
+        log('AUTO_ADDED', item.source, item.provider, item.title.slice(0, 80), item.sizeBytes, item.seeders);
+        break;
+      } catch (error) {
+        await redisConnection.sadd(AUTO_SEEN_KEY, key);
+        log('AUTO_ADD_ERR', item.source, item.provider, String(error?.message || error).slice(0, 120));
+      }
+    }
+  }
+  if (added > 0) log('AUTO_FILL', { ready, needed, added });
+}
+
 async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
@@ -233,6 +328,7 @@ async function shutdown(signal) {
   await heavyQueue.close().catch(() => {});
   await queueConnection.quit().catch(() => {});
   await redisConnection.quit().catch(() => {});
+  await pool.end().catch(() => {});
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -242,6 +338,10 @@ log('Torrent bridge started', { qbUrl, downloadDir, mediaDir, maxBytes, pollInte
 while (!stopping) {
   try {
     await tick();
+    if (Date.now() - lastAutoFillAt >= autoFillIntervalMs) {
+      lastAutoFillAt = Date.now();
+      await autoFillTorrents();
+    }
   } catch (error) {
     log('TICK_ERR', error?.message || error);
   }

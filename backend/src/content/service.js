@@ -1071,10 +1071,20 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
     queuedVideo = await consumeQueuedVideo(ctx, post);
     if (!queuedVideo) {
       await pool.query(
-        `UPDATE content_posts SET ctype = 'post', video_meta = $2::jsonb, updated_at = NOW() WHERE id = $1`,
-        [post.id, JSON.stringify({ fallback: true, reason: 'no_video_queued' })]
+        `UPDATE content_posts
+         SET status = 'planned', error = 'content.video_not_ready',
+             retry_at = NOW() + INTERVAL '15 minutes', updated_at = NOW()
+         WHERE id = $1`,
+        [postId]
       );
-      post.ctype = 'post';
+      await notify(pool, {
+        channelId: post.channel_id,
+        postId,
+        level: 'warning',
+        code: 'generation_failed',
+        params: { channelId: post.channel_id, postId, topic: post.topic, reason: 'no_video_queued' },
+      });
+      return { ok: false, skipped: 'video_not_ready' };
     }
   }
   await pool.query(

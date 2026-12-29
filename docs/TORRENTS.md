@@ -6,7 +6,7 @@
 - `torapi` — поиск/RSS по RuTracker, Kinozal, RuTor и NoNameClub, API на `127.0.0.1:8444`, внутри compose `http://torapi:8443`.
 - `prowlarr` — агрегатор трекеров с Torznab/API, Web UI на `127.0.0.1:9696`, конфиг в `./data/prowlarr`.
 - `monitorrent` — опциональный мониторинг тем, Web UI на `127.0.0.1:6687`, SQLite в `./data/monitorrent`.
-- `torrent-bridge` — опрашивает qBittorrent Web API, проверяет лимит размера, переносит завершённый файл в `./data/media/torrents` и ставит job `ingest_torrent` в heavy-очередь `obyavleniya-max-heavy`.
+- `torrent-bridge` — опрашивает qBittorrent Web API, проверяет лимит размера, переносит завершённый файл в `./data/media/torrents` и ставит job `ingest_torrent` в heavy-очередь `obyavleniya-max-heavy`. При включённом `TORRENT_AUTO_FILL=1` сам ищет видео-торренты до 250 МБ с сидами не меньше `TORRENT_MIN_SEEDERS` по темам запланированных video-постов и добавляет их в qBittorrent, пока в `content_video_queue` не наберётся `TORRENT_QUEUE_TARGET` готовых видео.
 - `compressor` (heavy worker) обрабатывает `ingest_torrent`: проверяет размер/путь, определяет MIME и при заданном `TORRENT_CHANNEL_ID` добавляет файл в `content_video_queue` со статусом `ready`.
 
 ## Поиск и скачивание через API приложения
@@ -42,6 +42,12 @@ TORRENT_MAX_BYTES=262144000
 TORRENT_LICENSE=unknown
 QBITTORRENT_TAG=obyavleniya-max
 TORRENT_POLL_INTERVAL_MS=30000
+TORRENT_AUTO_FILL=1
+TORRENT_QUEUE_TARGET=3
+TORRENT_MIN_SEEDERS=5
+TORRENT_AUTO_FILL_INTERVAL_MS=300000
+VIDEO_MAX_HEIGHT=360
+VIDEO_QUEUE_TARGET=3
 TORRENT_CHANNEL_ID=<id канала content_channels, например 1>
 ```
 
