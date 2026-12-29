@@ -210,7 +210,19 @@ async function generateTopicsForSlots(ctx, { channel, month, count, firstIsManif
   const client = providerClient(ctx);
   const model = effectiveModel(channel, 'plan_model', ctx.config.plusvibePlanModel);
   const topics = [];
-  const avoid = [];
+  const existingTopics = await ctx.pool
+    .query(
+      `SELECT topic FROM content_posts
+       WHERE channel_id = $1 AND month <> $2 AND btrim(coalesce(topic, '')) <> ''
+       ORDER BY id DESC LIMIT 40`,
+      [channel.id, month]
+    )
+    .catch(() => ({ rows: [] }));
+  const avoid = [
+    ...new Set(
+      existingTopics.rows.map((row) => String(row.topic || '').trim().toLowerCase()).filter(Boolean)
+    ),
+  ];
   const usages = [];
   let attempts = 0;
   const maxAttempts = Math.ceil(count / PLAN_BATCH_SIZE) + 4;
