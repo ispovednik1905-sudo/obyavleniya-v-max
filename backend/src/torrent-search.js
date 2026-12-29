@@ -213,7 +213,8 @@ export async function qbittorrentLogin(env = process.env, fetchImpl = fetch) {
     signal: timeoutSignal(),
   });
   const text = await response.text();
-  if (!response.ok || text.trim() !== 'Ok.') {
+  const normalized = text.trim();
+  if (!response.ok || (normalized && normalized !== 'Ok.')) {
     throw new Error(`qBittorrent login failed: HTTP ${response.status} ${text.slice(0, 80)}`);
   }
   const setCookie = response.headers.getSetCookie?.()[0] || response.headers.get('set-cookie') || '';
