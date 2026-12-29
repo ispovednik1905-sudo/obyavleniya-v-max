@@ -8,7 +8,7 @@ const DEFAULT_NEWS_FEEDS = [
 ];
 
 const AI_NEWS_PATTERN =
-  /(ии\b|искусственн|нейросет|нейронн| llm|gpt|chatgpt|claude|gemini|openai|anthropic|deepmind|агент|промпт|вайбкод|vibe.?cod|машинн.*обучен|ml\b|ai\b|artificial intelligence)/i;
+  /(?:^|[^a-zа-яё])(?:ии|искусственн|нейросет|нейронн|llm|gpt|chatgpt|claude|gemini|openai|anthropic|deepmind|агент|промпт|вайбкод|vibe.?cod|машинн[а-яё]* обучен|ml|ai|artificial intelligence)(?:[^a-zа-яё]|$)/i;
 
 function stripMarkup(value) {
   return String(value || '')
