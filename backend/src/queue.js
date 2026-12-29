@@ -26,6 +26,7 @@ export const JOB_NAMES = {
   adTick: 'ad_tick',
   videoQueueTick: 'video_queue_tick',
   compressVideo: 'compress_video',
+  ingestTorrent: 'ingest_torrent',
 };
 
 export function createRedisConnection(config, options = {}) {

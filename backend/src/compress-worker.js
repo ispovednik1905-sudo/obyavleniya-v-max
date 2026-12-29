@@ -3,6 +3,7 @@ import { loadConfig } from './config.js';
 import { createPool } from './db.js';
 import { createMediaStorage } from './upload.js';
 import { videoQueueTick } from './content/video-first.js';
+import { ingestTorrent } from './content/torrent-ingest.js';
 import {
   HEAVY_QUEUE_NAME,
   JOB_NAMES,
@@ -24,6 +25,7 @@ const ctx = { pool, config, storage };
 
 const handlers = {
   [JOB_NAMES.videoQueueTick]: () => videoQueueTick(ctx),
+  [JOB_NAMES.ingestTorrent]: (job) => ingestTorrent(ctx, job),
 };
 
 const worker = new Worker(

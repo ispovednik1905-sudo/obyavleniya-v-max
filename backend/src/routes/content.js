@@ -22,6 +22,7 @@ import { normalizeSlots, publishRecurringNow } from '../recurring.js';
 import { refreshRecurringLink } from '../link-preview.js';
 import { testVideoSearch } from '../content/video.js';
 import { analyzeUrlForChannel, searchQueueVideo } from '../content/video-first.js';
+import { downloadTorrent, searchTorrents } from '../torrent-search.js';
 import {
   loadChannel,
   loadPost,
@@ -507,6 +508,31 @@ export function registerContentRoutes(app, ctx) {
     if (!channel) throw appErrors.contentChannelNotFound();
     const result = await searchQueueVideo(ctx, channel);
     return result.ok ? { ok: true, item: { id: Number(result.item.id), title: result.item.title, relevanceScore: Number(result.item.relevance_score), translated: Boolean(result.item.translated), language: result.item.language } } : result;
+  });
+
+  app.get('/api/admin/content/torrents/search', async (request) => {
+    await admin(request);
+    const query = String(request.query?.q || request.query?.query || '').trim();
+    if (!query) throw appErrors.validationField('query', 'query is required');
+    if (query.length > 200) throw appErrors.validationField('query', 'query is too long');
+    const limit = Math.min(50, Math.max(1, Number(request.query?.limit) || 20));
+    return searchTorrents(query, { limit, env: process.env });
+  });
+
+  app.post('/api/admin/content/torrents/download', async (request) => {
+    const authInfo = await admin(request);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    try {
+      const result = await downloadTorrent(body, process.env);
+      await logAction(authInfo, 'content.torrent.download', 'torrent', result.hash || result.id || null, {
+        source: result.source,
+        provider: result.provider,
+        title: result.title,
+      });
+      return result;
+    } catch (error) {
+      throw fail('content.torrent_download_failed', 502, String(error?.message || error));
+    }
   });
 
   app.post('/api/admin/content/channels/:id/check-provider', async (request) => {
