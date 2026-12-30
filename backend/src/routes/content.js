@@ -17,6 +17,7 @@ import {
   enqueueContentRegenerateImage,
 } from '../queue.js';
 import { isPathInside } from '../upload.js';
+import { createVideoPreviewToken } from '../media-links.js';
 import { isValidTimezone } from '../content/scheduling.js';
 import { normalizeSlots, publishRecurringNow } from '../recurring.js';
 import { refreshRecurringLink } from '../link-preview.js';
@@ -550,28 +551,38 @@ export function registerContentRoutes(app, ctx) {
         [channelId]
       ),
     ]);
-    const queue = queueResult.rows.map((row) => ({
-      id: Number(row.id),
-      status: row.status,
-      postId: row.post_id ? Number(row.post_id) : null,
-      post: row.post_id
-        ? {
-            id: Number(row.post_id),
-            topic: row.post_topic || '',
-            publishAt: row.post_publish_at || null,
-            status: row.post_status || '',
-          }
-        : null,
-      slot: null,
-      sourceSite: row.source_site || '',
-      sourceUrl: row.source_url || '',
-      title: row.title || '',
-      durationSeconds: row.duration_seconds === null ? null : Number(row.duration_seconds),
-      mediaMime: row.media_mime || null,
-      compression: row.video_meta?.compression || null,
-      error: row.error || null,
-      updatedAt: row.updated_at,
-    }));
+    const queue = queueResult.rows.map((row) => {
+      const id = Number(row.id);
+      const preview = row.media_path
+        ? createVideoPreviewToken(id, { secret: config.adminToken })
+        : null;
+      return {
+        id,
+        status: row.status,
+        postId: row.post_id ? Number(row.post_id) : null,
+        post: row.post_id
+          ? {
+              id: Number(row.post_id),
+              topic: row.post_topic || '',
+              publishAt: row.post_publish_at || null,
+              status: row.post_status || '',
+            }
+          : null,
+        slot: null,
+        sourceSite: row.source_site || '',
+        sourceUrl: row.source_url || '',
+        title: row.title || '',
+        durationSeconds: row.duration_seconds === null ? null : Number(row.duration_seconds),
+        mediaMime: row.media_mime || null,
+        compression: row.video_meta?.compression || null,
+        error: row.error || null,
+        previewUrl: preview
+          ? `/api/media/video/${id}?token=${encodeURIComponent(preview.token)}`
+          : null,
+        previewExpiresAt: preview?.expiresAt || null,
+        updatedAt: row.updated_at,
+      };
+    });
     const assignedPostIds = new Set(
       queue.filter((item) => item.status === 'assigned' && item.postId).map((item) => item.postId)
     );

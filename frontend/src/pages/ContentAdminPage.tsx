@@ -1219,6 +1219,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                       <th>{t('content.videoStatus.col.source')}</th>
                       <th>{t('content.videoStatus.col.duration')}</th>
                       <th>{t('content.videoStatus.col.compression')}</th>
+                      <th>{t('content.videoStatus.col.preview')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1243,6 +1244,15 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                           {item.compression
                             ? `${item.compression.height || '—'}p · ${item.compression.passes || 0} pass · ${formatBytes(item.compression.size) || '—'}`
                             : item.mediaMime || '—'}
+                        </td>
+                        <td>
+                          {item.previewUrl ? (
+                            <a href={item.previewUrl} target="_blank" rel="noreferrer">
+                              {t('content.videoStatus.watch')}
+                            </a>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                       </tr>
                     ))}
