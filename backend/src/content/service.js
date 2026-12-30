@@ -754,9 +754,7 @@ async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate })
       obj.matches !== false &&
       relevance >= 0.35 &&
       obj.watermark !== true &&
-      obj.brands !== true &&
-      obj.unsafe !== true &&
-      !(obj.text === true && relevance < 0.5);
+      obj.unsafe !== true;
     return { matches, raw: obj, issues };
   } catch (error) {
     console.warn(`photo vision check failed: ${error?.message || error}`);
