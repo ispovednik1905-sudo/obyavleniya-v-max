@@ -1484,13 +1484,15 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 ) : (
                   <table className="content-table compact">
                     <colgroup>
-                      <col style={{ width: '14%' }} />
-                      <col style={{ width: '54%' }} />
-                      <col style={{ width: '14%' }} />
+                      <col style={{ width: '7%' }} />
+                      <col style={{ width: '13%' }} />
+                      <col style={{ width: '50%' }} />
+                      <col style={{ width: '12%' }} />
                       <col style={{ width: '18%' }} />
                     </colgroup>
                     <thead>
                       <tr>
+                        <th>ID</th>
                         <th>{t('content.videoStatus.col.publishAt')}</th>
                         <th>{t('content.videoStatus.col.topic')}</th>
                         <th>{t('content.videoStatus.col.status')}</th>
@@ -1511,6 +1513,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                                   : t('content.videoStatus.waiting');
                         return (
                           <tr key={post.id}>
+                            <td>{post.id}</td>
                             <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
                             <td title={post.topic}>{post.topic}</td>
                             <td>{post.status}</td>
@@ -1579,14 +1582,16 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
           ) : (
             <table className="content-table compact">
               <colgroup>
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '56%' }} />
+                <col style={{ width: '6%' }} />
                 <col style={{ width: '11%' }} />
-                <col style={{ width: '11%' }} />
+                <col style={{ width: '53%' }} />
                 <col style={{ width: '10%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '9%' }} />
               </colgroup>
               <thead>
                 <tr>
+                  <th>{t('content.table.id')}</th>
                   <th>{t('content.table.date')}</th>
                   <th>{t('content.table.topic')}</th>
                   <th>{t('content.table.type')}</th>
@@ -1599,6 +1604,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                   const topicText = `${post.isManifest ? `${t('content.badge.manifest')} ` : ''}${post.topic}`;
                   return (
                     <tr key={post.id}>
+                      <td>{post.id}</td>
                       <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
                       <td title={topicText}>
                         {post.isManifest ? (
