@@ -7,6 +7,13 @@ import sharp from 'sharp';
 import { uploadImage, uploadVideo, publishMaxMessage, deleteMaxMessage, pinMaxMessage } from '../max.js';
 import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
 import { appendVideoAttribution, videoSettingsFromChannel } from './video.js';
+import {
+  buildSearchQueries,
+  composePhotoCover,
+  downloadPhotoCandidate,
+  pickBestPhotoCandidate,
+  searchPhotoCandidates,
+} from './image-search.js';
 import { consumeQueuedVideo } from './video-first.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
 import { fetchNewsItems } from './news.js';
@@ -695,7 +702,157 @@ async function runVisionCheck(ctx, { channel, post, spec, image, history }) {
   }
 }
 
+function targetCoverSize(channel) {
+  const match = /^(\d{2,5})x(\d{2,5})$/.exec(String(channel?.image_size || '').trim());
+  if (!match) return { width: 1792, height: 1024 };
+  return {
+    width: Math.min(2048, Math.max(512, Number(match[1]))),
+    height: Math.min(2048, Math.max(512, Number(match[2]))),
+  };
+}
+
+async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate }) {
+  const client = providerClient(ctx);
+  if (!client.configured || !client.visionJson) return { matches: true, raw: null, issues: [] };
+  const model = effectiveModel(channel, 'vision_model', ctx.config.plusvibeVisionModel);
+  const mimeType =
+    candidate.format === 'png'
+      ? 'image/png'
+      : candidate.format === 'webp'
+        ? 'image/webp'
+        : candidate.format === 'avif'
+          ? 'image/avif'
+          : 'image/jpeg';
+  const prompt = `Ты — редактор канала «${channel.title || ''}». Проверь фото-иллюстрацию к посту.
+Тема поста: ${post.topic || ''}
+Заголовок: ${generated.title || post.title || ''}
+Текст (фрагмент): ${String(generated.text || post.text || '').replace(/<[^>]*>/g, ' ').slice(0, 500)}
+Оцени, подходит ли фото по смыслу к теме (relevance 0..1), и проверь наличие: водяных знаков и стоковых надписей, чужих логотипов и брендов, крупного навязанного текста/мема, unsafe-контента.
+Верни строго JSON: {"matches":true/false,"relevance":0..1,"watermark":true/false,"brands":true/false,"text":true/false,"unsafe":true/false,"description":"кратко что на фото","issues":["..."]}`;
+  try {
+    const result = await client.visionJson({
+      model,
+      prompt,
+      image: { buffer: candidate.buffer, mimeType },
+      maxTokens: 350,
+    });
+    await recordUsage(ctx.pool, {
+      channelId: post.channel_id,
+      postId: post.id,
+      kind: 'vision',
+      model,
+      usage: result.usage,
+      costRub: result.costRub,
+    });
+    const obj = result?.obj && typeof result.obj === 'object' ? result.obj : {};
+    const issues = Array.isArray(obj.issues)
+      ? obj.issues.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
+    const relevance = Math.max(0, Math.min(1, Number(obj.relevance) || 0));
+    const matches =
+      obj.matches !== false &&
+      relevance >= 0.45 &&
+      obj.watermark !== true &&
+      obj.brands !== true &&
+      obj.text !== true &&
+      obj.unsafe !== true;
+    return { matches, raw: obj, issues };
+  } catch (error) {
+    console.warn(`photo vision check failed: ${error?.message || error}`);
+    return { matches: true, raw: null, issues: [] };
+  }
+}
+
+async function findPhotoCover(ctx, { channel, post, generated, history }) {
+  const storage = ctx.storage;
+  if (!storage) return null;
+  const queries = buildSearchQueries(post, generated);
+  if (!queries.length) return null;
+  const candidates = await searchPhotoCandidates(queries, { limit: 14 });
+  if (!candidates.length) return null;
+  const downloaded = (
+    await Promise.all(
+      candidates.slice(0, 8).map((candidate) => downloadPhotoCandidate(candidate).catch(() => null))
+    )
+  ).filter(Boolean);
+  if (!downloaded.length) return null;
+  const prevColors = previousColors(history);
+  const fresh = downloaded.filter(
+    (item) =>
+      !item.colorMean ||
+      !prevColors.some((previous) => colorDistance(item.colorMean, previous) < 32)
+  );
+  const pool = fresh.length ? fresh : downloaded;
+  const target = targetCoverSize(channel);
+  const best = pickBestPhotoCandidate(pool.slice(0, 5), {
+    targetRatio: target.width / target.height,
+  });
+  if (!best) return null;
+  const qa = await runPhotoVisionCheck(ctx, { channel, post, generated, candidate: best });
+  if (!qa.matches) return null;
+  const overlayTitle = String(generated.title || post.title || post.topic || '').trim();
+  const composed = await composePhotoCover(best, {
+    width: target.width,
+    height: target.height,
+    title: overlayTitle,
+  });
+  const processed = await storage.processImage(Readable.from(composed.buffer));
+  const colorMean = await computeColorMean(composed.buffer).catch(() => null);
+  const attributionText = best.attributionRequired
+    ? `Фото: ${best.author || best.sourceSite || 'источник'}${best.license ? ` · ${best.license}` : ''}`
+    : '';
+  const imageMeta = {
+    source: 'search',
+    search: {
+      provider: best.provider,
+      query: best.query,
+      title: best.title,
+      sourceUrl: best.sourceUrl,
+      imageUrl: best.imageUrl,
+      sourceSite: best.sourceSite,
+      author: best.author,
+      license: best.license,
+      attributionRequired: best.attributionRequired,
+      attributionText,
+      originalWidth: best.width,
+      originalHeight: best.height,
+      relevance: qa.raw?.relevance ?? null,
+      vision: qa.raw || null,
+      issues: qa.issues || [],
+    },
+    colorMean,
+    attempts: 1,
+    qaPassed: true,
+    issues: [],
+    art: {
+      prompt: generated.imagePrompt || post.topic || '',
+      subject: overlayTitle,
+      scene: best.title || '',
+      textOnImage: composed.titleText,
+      palette: '',
+      peopleCount: 0,
+      people: [],
+      dominantColors: [],
+    },
+  };
+  return {
+    path: processed.filePath,
+    mimeType: processed.mimeType,
+    width: processed.width,
+    height: processed.height,
+    bytes: processed.bytes,
+    imageText: composed.titleText,
+    finalPrompt: `photo-search:${best.provider}:${best.sourceUrl}`,
+    imageMeta,
+  };
+}
+
 async function generatePostCover(ctx, { channel, post, generated, history }) {
+  const photoCover = await findPhotoCover(ctx, { channel, post, generated, history }).catch((error) => {
+    console.warn(`photo cover search failed: ${error?.message || error}`);
+    return null;
+  });
+  if (photoCover) return photoCover;
   const storage = ctx.storage;
   const client = providerClient(ctx);
   const model = effectiveModel(channel, 'image_model', ctx.config.plusvibeImageModel);
@@ -1195,6 +1352,9 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
       if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
       if (media?.imageText !== undefined) generated.imageText = media.imageText;
       if (media?.imageMeta) generated.imageMeta = media.imageMeta;
+      if (media?.imageMeta?.attributionText) {
+        generated.text = appendVideoAttribution(generated.text, media.imageMeta.attributionText);
+      }
     }
     const db = await pool.connect();
     let saved;

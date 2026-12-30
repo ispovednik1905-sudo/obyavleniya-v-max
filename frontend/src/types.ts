@@ -276,9 +276,29 @@ export type ContentPost = {
   maxMessageId: string | null;
   pinned: boolean;
   videoMeta?: Record<string, unknown>;
+  imageMeta?: ContentImageMeta;
   error: string | null;
   generatedAt: string | null;
   sentAt: string | null;
+};
+
+export type ContentImageSearchMeta = {
+  provider?: string;
+  query?: string;
+  title?: string;
+  sourceUrl?: string;
+  sourceSite?: string;
+  author?: string;
+  license?: string;
+  attributionRequired?: boolean;
+  attributionText?: string;
+};
+
+export type ContentImageMeta = {
+  source?: string;
+  search?: ContentImageSearchMeta;
+  attributionText?: string;
+  [key: string]: unknown;
 };
 
 export type ContentPostVersion = {
