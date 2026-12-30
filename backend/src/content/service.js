@@ -728,7 +728,7 @@ async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate })
 Тема поста: ${post.topic || ''}
 Заголовок: ${generated.title || post.title || ''}
 Текст (фрагмент): ${String(generated.text || post.text || '').replace(/<[^>]*>/g, ' ').slice(0, 500)}
-Оцени, подходит ли фото по смыслу к теме (relevance 0..1), и проверь наличие: водяных знаков и стоковых надписей, чужих логотипов и брендов, крупного навязанного текста/мема, unsafe-контента.
+Фото подходит, если его можно использовать как тематическую иллюстрацию к посту — допускаются обобщённые, стоковые и символические кадры, точное совпадение с текстом не требуется. Ставь matches=false только если фото явно не по теме, unsafe или содержит водяной знак стока. Мелкие логотипы и технические надписи допустимы: отмечай их в brands/text, но не отклоняй из-за них. relevance: 0.6-0.9 для тематически подходящих, 0.3-0.5 для слабо связанных, 0-0.2 для посторонних.
 Верни строго JSON: {"matches":true/false,"relevance":0..1,"watermark":true/false,"brands":true/false,"text":true/false,"unsafe":true/false,"description":"кратко что на фото","issues":["..."]}`;
   try {
     const result = await client.visionJson({
@@ -752,7 +752,7 @@ async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate })
     const relevance = Math.max(0, Math.min(1, Number(obj.relevance) || 0));
     const matches =
       obj.matches !== false &&
-      relevance >= 0.35 &&
+      relevance >= 0.2 &&
       obj.watermark !== true &&
       obj.unsafe !== true;
     return { matches, raw: obj, issues };
