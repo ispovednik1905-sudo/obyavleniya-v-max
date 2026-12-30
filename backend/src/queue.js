@@ -25,6 +25,7 @@ export const JOB_NAMES = {
   recurringTick: 'recurring_tick',
   adTick: 'ad_tick',
   videoQueueTick: 'video_queue_tick',
+  videoRefill: 'video_refill',
   compressVideo: 'compress_video',
   ingestTorrent: 'ingest_torrent',
 };
@@ -214,6 +215,13 @@ export async function enqueueContentPublish(queue, { postId, republish = false, 
     { postId: Number(postId), republish: Boolean(republish), force: Boolean(force) },
     { jobId, attempts: 1, priority: 1 }
   );
+}
+
+export async function enqueueVideoRefill(queue, channelId = 0) {
+  if (!queue) return null;
+  const jobId = `video-refill-${Number(channelId) || 0}`;
+  await replaceIfFinished(queue, jobId);
+  return queue.add(JOB_NAMES.videoRefill, { channelId: Number(channelId) || 0 }, { jobId, attempts: 1 });
 }
 
 export async function scheduleHeavyJobs(queue) {

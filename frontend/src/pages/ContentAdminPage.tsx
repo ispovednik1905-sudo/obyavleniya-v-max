@@ -10,7 +10,11 @@ import {
   getContentNotifications,
   getContentPost,
   getContentPosts,
+  getContentVideoCandidates,
   getContentVideoStatus,
+  approveContentVideoCandidate,
+  rejectContentVideoCandidate,
+  deleteContentVideoQueueItem,
   markContentNotificationsRead,
   publishContentPost,
   regenerateContentImage,
@@ -24,6 +28,7 @@ import {
   updateContentChannel,
   updateContentPost,
   uploadContentScreenshot,
+  type ContentVideoCandidate,
   type ContentVideoStatus,
   type TorrentSearchResponse,
   type TorrentSearchResult,
@@ -334,6 +339,9 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [videoStatus, setVideoStatus] = useState<ContentVideoStatus | null>(null);
+  const [videoCandidates, setVideoCandidates] = useState<ContentVideoCandidate[]>([]);
+  const [videoDeleteBusy, setVideoDeleteBusy] = useState<number | null>(null);
+  const [candidateBusy, setCandidateBusy] = useState<number | null>(null);
   const [videoStatusLoading, setVideoStatusLoading] = useState(false);
   const [videoStatusError, setVideoStatusError] = useState<string | null>(null);
   const [assignVideoId, setAssignVideoId] = useState('');
@@ -416,8 +424,12 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
     setVideoStatusLoading(true);
     setVideoStatusError(null);
     try {
-      const result = await getContentVideoStatus(token, channelId);
+      const [result, candidatesResult] = await Promise.all([
+        getContentVideoStatus(token, channelId),
+        getContentVideoCandidates(token, channelId).catch(() => ({ candidates: [] })),
+      ]);
       setVideoStatus(result);
+      setVideoCandidates(candidatesResult.candidates || []);
     } catch (cause) {
       setVideoStatusError(localizeError(cause, 'errors.default'));
     } finally {
@@ -855,6 +867,36 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const detailBusy = Boolean(detail && ['generating', 'sending'].includes(detail.status));
   const readyVideos = (videoStatus?.queue || []).filter((item) => item.status === 'ready');
 
+  async function handleRejectQueueVideo(id: number) {
+    if (!window.confirm(t('content.videoStatus.deleteConfirm'))) return;
+    setVideoDeleteBusy(id);
+    try {
+      await deleteContentVideoQueueItem(token, id);
+      await loadVideoStatus();
+    } catch (cause) {
+      toastError(localizeError(cause, 'errors.default'));
+    } finally {
+      setVideoDeleteBusy(null);
+    }
+  }
+
+  async function handleCandidateAction(id: number, action: 'approve' | 'reject') {
+    if (!channelId) return;
+    setCandidateBusy(id);
+    try {
+      if (action === 'approve') {
+        await approveContentVideoCandidate(token, channelId, id);
+      } else {
+        await rejectContentVideoCandidate(token, channelId, id);
+      }
+      await loadVideoStatus();
+    } catch (cause) {
+      toastError(localizeError(cause, 'errors.default'));
+    } finally {
+      setCandidateBusy(null);
+    }
+  }
+
   return (
     <div className="content-admin">
       <div className="content-toolbar">
@@ -1220,6 +1262,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                       <th>{t('content.videoStatus.col.duration')}</th>
                       <th>{t('content.videoStatus.col.compression')}</th>
                       <th>{t('content.videoStatus.col.preview')}</th>
+                      <th>{t('content.videoStatus.col.actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1253,6 +1296,76 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                           ) : (
                             '—'
                           )}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={videoDeleteBusy === item.id}
+                            onClick={() => void handleRejectQueueVideo(item.id)}
+                          >
+                            {videoDeleteBusy === item.id
+                              ? t('common.loading')
+                              : t('content.videoStatus.reject')}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <h4>{t('content.videoStatus.candidatesTitle', { count: videoCandidates.length })}</h4>
+              <p className="muted">{t('content.videoStatus.candidatesHint')}</p>
+              {videoCandidates.length === 0 ? (
+                <p className="muted">{t('content.videoStatus.candidatesEmpty')}</p>
+              ) : (
+                <table className="content-table">
+                  <thead>
+                    <tr>
+                      <th>{t('content.videoStatus.col.title')}</th>
+                      <th>{t('content.videoStatus.col.original')}</th>
+                      <th>{t('content.videoStatus.col.source')}</th>
+                      <th>{t('content.videoStatus.col.found')}</th>
+                      <th>{t('content.videoStatus.col.actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {videoCandidates.map((candidate) => (
+                      <tr key={candidate.id}>
+                        <td>{candidate.title || `#${candidate.id}`}</td>
+                        <td>
+                          {candidate.sourceUrl ? (
+                            <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">
+                              {t('content.videoStatus.openOriginal')}
+                            </a>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td>
+                          {candidate.sourceType === 'torrent'
+                            ? `торрент${candidate.sourceSite ? ` · ${candidate.sourceSite}` : ''}`
+                            : candidate.sourceSite || 'видео'}
+                          {candidate.seeders !== null ? ` · сиды ${candidate.seeders}` : ''}
+                        </td>
+                        <td>{formatDateTime(candidate.createdAt, activeTimezone)}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={candidateBusy === candidate.id}
+                            onClick={() => void handleCandidateAction(candidate.id, 'approve')}
+                          >
+                            {t('content.videoStatus.approve')}
+                          </button>{' '}
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={candidateBusy === candidate.id}
+                            onClick={() => void handleCandidateAction(candidate.id, 'reject')}
+                          >
+                            {t('content.videoStatus.reject')}
+                          </button>
                         </td>
                       </tr>
                     ))}

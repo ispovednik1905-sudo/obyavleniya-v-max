@@ -15,7 +15,9 @@ import {
   enqueueContentPublish,
   enqueueContentPlan,
   enqueueContentRegenerateImage,
+  enqueueVideoRefill,
 } from '../queue.js';
+import { listCandidates, setCandidateStatus } from '../content/video-candidates.js';
 import { isPathInside } from '../upload.js';
 import { createVideoPreviewToken } from '../media-links.js';
 import { isValidTimezone } from '../content/scheduling.js';
@@ -280,7 +282,7 @@ function validateChannelTimezone(body) {
 }
 
 export function registerContentRoutes(app, ctx) {
-  const { pool, config, auth, queue, storage } = ctx;
+  const { pool, config, auth, queue, heavyQueue, storage } = ctx;
 
   async function admin(request) {
     return auth.requireRole(request, ['admin']);
@@ -512,6 +514,88 @@ export function registerContentRoutes(app, ctx) {
     if (!channel) throw appErrors.contentChannelNotFound();
     const result = await searchQueueVideo(ctx, channel);
     return result.ok ? { ok: true, item: { id: Number(result.item.id), title: result.item.title, relevanceScore: Number(result.item.relevance_score), translated: Boolean(result.item.translated), language: result.item.language } } : result;
+  });
+
+  app.get('/api/admin/content/video/candidates', async (request) => {
+    await admin(request);
+    const channelId = Number(request.query?.channelId);
+    if (!Number.isInteger(channelId) || channelId <= 0) {
+      throw appErrors.validationField('channelId', 'channelId is required');
+    }
+    const candidates = await listCandidates(pool, channelId);
+    return { candidates };
+  });
+
+  app.post('/api/admin/content/video/candidates/:id/approve', async (request) => {
+    const authInfo = await admin(request);
+    const candidateId = Number(request.params.id);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const channelId = Number(body.channelId);
+    if (!Number.isInteger(candidateId) || candidateId <= 0) {
+      throw appErrors.validationField('candidateId', 'candidateId is required');
+    }
+    if (!Number.isInteger(channelId) || channelId <= 0) {
+      throw appErrors.validationField('channelId', 'channelId is required');
+    }
+    const row = await setCandidateStatus(pool, channelId, candidateId, 'approved');
+    if (!row) throw appErrors.mediaMissing();
+    await enqueueVideoRefill(heavyQueue, channelId);
+    await logAction(authInfo, 'content.video_candidate.approve', 'video_candidate', candidateId, { channelId });
+    return { ok: true };
+  });
+
+  app.post('/api/admin/content/video/candidates/:id/reject', async (request) => {
+    const authInfo = await admin(request);
+    const candidateId = Number(request.params.id);
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
+    const channelId = Number(body.channelId);
+    if (!Number.isInteger(candidateId) || candidateId <= 0) {
+      throw appErrors.validationField('candidateId', 'candidateId is required');
+    }
+    if (!Number.isInteger(channelId) || channelId <= 0) {
+      throw appErrors.validationField('channelId', 'channelId is required');
+    }
+    const row = await setCandidateStatus(pool, channelId, candidateId, 'rejected');
+    if (!row) throw appErrors.mediaMissing();
+    await logAction(authInfo, 'content.video_candidate.reject', 'video_candidate', candidateId, { channelId });
+    return { ok: true };
+  });
+
+  app.delete('/api/admin/content/video/:id', async (request) => {
+    const authInfo = await admin(request);
+    const videoId = Number(request.params.id);
+    if (!Number.isInteger(videoId) || videoId <= 0) {
+      throw appErrors.validationField('videoId', 'videoId is required');
+    }
+    const found = await pool.query('SELECT * FROM content_video_queue WHERE id = $1', [videoId]);
+    const item = found.rows[0];
+    if (!item) throw appErrors.mediaMissing();
+    const channelId = Number(item.channel_id);
+    if (item.post_id) {
+      const postResult = await pool.query('SELECT id, status FROM content_posts WHERE id = $1', [item.post_id]);
+      const post = postResult.rows[0];
+      if (post && post.status !== 'sent') {
+        await pool.query(
+          `UPDATE content_posts
+           SET status = 'planned', media_path = NULL, media_mime = NULL, media_width = NULL, media_height = NULL,
+               video_meta = '{}'::jsonb, error = NULL, retry_at = NOW(), upload_progress = 0, upload_stage = '',
+               generation_attempts = 0, updated_at = NOW()
+           WHERE id = $1 AND status <> 'sent'`,
+          [post.id]
+        );
+      }
+    }
+    await pool.query('DELETE FROM content_video_queue WHERE id = $1', [videoId]);
+    if (item.media_path && storage) {
+      await storage.removeFile(item.media_path).catch(() => {});
+    }
+    await enqueueVideoRefill(heavyQueue, channelId);
+    await logAction(authInfo, 'content.video.rejected', 'content_video_queue', videoId, {
+      channelId,
+      postId: item.post_id || null,
+      title: item.title || '',
+    });
+    return { ok: true, refillQueued: Boolean(heavyQueue) };
   });
 
   app.get('/api/admin/content/video/status', async (request) => {

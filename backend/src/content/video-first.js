@@ -8,6 +8,14 @@ import { analyzeVideoSpeech } from './audio-analysis.js';
 import { fetchNewsItems } from './news.js';
 import { isQuietHours } from '../quiet-hours.js';
 import {
+  claimCandidate,
+  countPendingCandidates,
+  discoverTorrentCandidates,
+  markCandidateStatus,
+  purgeExpiredCandidates,
+  storeVideoCandidate,
+} from './video-candidates.js';
+import {
   downloadVideoCandidate,
   testVideoSearch,
   videoAttributionLine,
@@ -260,78 +268,130 @@ export async function analyzeCandidateForQueue(ctx, { channel, candidate, workDi
   }
 }
 
+export async function discoverSiteCandidates(ctx, channel) {
+  const settings = videoSettingsFromChannel(channel);
+  if (settings.postsPerDay <= 0) return 0;
+  const queries = await generateBriefQueries(ctx, channel);
+  const existingRows = (
+    await ctx.pool.query(
+      'SELECT source_url, source_page_url FROM content_video_queue WHERE channel_id = $1',
+      [channel.id]
+    )
+  ).rows;
+  const existing = new Set(
+    existingRows.flatMap((row) => [row.source_url, row.source_page_url]).filter(Boolean)
+  );
+  let added = 0;
+  for (const query of queries.slice(0, 4)) {
+    let search;
+    try {
+      search = await testVideoSearch(ctx, {
+        channel,
+        query,
+        overrides: { searchMode: 'all', searchResults: Math.max(5, settings.searchResults), whitelistOnly: false },
+      });
+    } catch {
+      continue;
+    }
+    for (const candidate of (search.candidates || []).slice(0, Math.max(4, settings.maxAttempts))) {
+      if (!candidate?.videoUrl) continue;
+      if (existing.has(candidate.videoUrl) || existing.has(candidate.pageUrl)) continue;
+      existing.add(candidate.videoUrl);
+      added += await storeVideoCandidate(ctx.pool, channel.id, candidate, query);
+    }
+  }
+  return added;
+}
+
+export async function materializeVideoCandidate(ctx, channel, row) {
+  const settings = videoSettingsFromChannel(channel);
+  const meta = row.meta && typeof row.meta === 'object' ? row.meta : {};
+  const candidate = {
+    ...meta,
+    videoUrl: row.video_url || meta.videoUrl || '',
+    pageUrl: row.source_url || meta.pageUrl || row.video_url || '',
+    title: row.title || meta.title || '',
+    site: row.source_site || meta.site || '',
+    author: meta.author || row.source_site || '',
+  };
+  if (!candidate.videoUrl) {
+    await markCandidateStatus(ctx.pool, row.id, 'failed', 'no_url');
+    return { ok: false, reason: 'no_url' };
+  }
+  const workDir = path.join(ctx.storage.mediaDirectory, `vf-${crypto.randomUUID()}`);
+  try {
+    const result = await analyzeCandidateForQueue(ctx, { channel, candidate, workDir, settings });
+    if (!result.ok) {
+      await markCandidateStatus(
+        ctx.pool,
+        row.id,
+        'failed',
+        String(result.reason || 'rejected').slice(0, 250)
+      );
+      return result;
+    }
+    const inserted = await ctx.pool.query(
+      `INSERT INTO content_video_queue
+         (channel_id, status, source_url, source_page_url, source_site, source_author, source_license,
+          title, duration_seconds, language, translated, transcript, transcript_ru, relevance_score,
+          media_path, media_mime, media_width, media_height, video_meta, audit)
+       VALUES ($1,'ready',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb)
+       RETURNING *`,
+      [
+        channel.id,
+        candidate.videoUrl,
+        candidate.pageUrl || '',
+        candidate.site || '',
+        result.videoMeta.sourceAuthor || candidate.author || '',
+        result.videoMeta.sourceLicense || candidate.license || 'unknown',
+        result.videoMeta.sourceTitle || candidate.title || '',
+        result.duration,
+        result.language || '',
+        Boolean(result.translated),
+        result.transcript || '',
+        result.transcriptRu || '',
+        result.relevanceScore || 0,
+        result.mediaPath,
+        result.mediaMime,
+        result.mediaWidth,
+        result.mediaHeight,
+        JSON.stringify(result.videoMeta || {}),
+        JSON.stringify(result.audit || {}),
+      ]
+    );
+    await markCandidateStatus(ctx.pool, row.id, 'queued');
+    return { ok: true, item: inserted.rows[0], reason: 'queued' };
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function searchQueueVideo(ctx, channel) {
   const settings = videoSettingsFromChannel(channel);
   if (settings.postsPerDay <= 0) return { ok: false, reason: 'video_disabled' };
-  const queries = await generateBriefQueries(ctx, channel);
-  const existing = (
-    await ctx.pool.query('SELECT source_url FROM content_video_queue WHERE channel_id = $1', [channel.id])
-  ).rows.map((row) => row.source_url);
-  let lastReason = 'no_candidates';
-  for (const query of queries.slice(0, 4)) {
-    const search = await testVideoSearch(ctx, {
-      channel,
-      query,
-      overrides: { searchMode: 'all', searchResults: Math.max(5, settings.searchResults), whitelistOnly: false },
-    });
-    for (const candidate of search.candidates.slice(0, Math.max(4, settings.maxAttempts))) {
-      if (existing.includes(candidate.videoUrl) || existing.includes(candidate.pageUrl)) continue;
-      const workDir = path.join(ctx.storage.mediaDirectory, `vf-${crypto.randomUUID()}`);
-      try {
-        const result = await analyzeCandidateForQueue(ctx, { channel, candidate, workDir, settings });
-        if (!result.ok) {
-          lastReason = result.reason || 'rejected';
-          continue;
-        }
-        const inserted = await ctx.pool.query(
-          `INSERT INTO content_video_queue
-             (channel_id, status, source_url, source_page_url, source_site, source_author, source_license,
-              title, duration_seconds, language, translated, transcript, transcript_ru, relevance_score,
-              media_path, media_mime, media_width, media_height, video_meta, audit)
-           VALUES ($1,'ready',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb)
-           RETURNING *`,
-          [
-            channel.id,
-            candidate.videoUrl,
-            candidate.pageUrl || '',
-            candidate.site || '',
-            result.videoMeta.sourceAuthor || candidate.author || '',
-            result.videoMeta.sourceLicense || candidate.license || 'unknown',
-            result.videoMeta.sourceTitle || candidate.title || '',
-            result.duration,
-            result.language || '',
-            Boolean(result.translated),
-            result.transcript || '',
-            result.transcriptRu || '',
-            result.relevanceScore || 0,
-            result.mediaPath,
-            result.mediaMime,
-            result.mediaWidth,
-            result.mediaHeight,
-            JSON.stringify(result.videoMeta || {}),
-            JSON.stringify(result.audit || {}),
-          ]
-        );
-        return { ok: true, item: inserted.rows[0], reason: lastReason };
-      } finally {
-        await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-      }
-    }
-  }
-  return { ok: false, reason: lastReason };
+  await discoverSiteCandidates(ctx, channel);
+  const candidate = await claimCandidate(ctx.pool, channel.id, 'video');
+  if (!candidate) return { ok: false, reason: 'no_candidates' };
+  return materializeVideoCandidate(ctx, channel, candidate);
 }
 
-export async function videoQueueTick(ctx) {
+export async function videoQueueTick(ctx, options = {}) {
   if (!isQuietHours()) {
-    return { skipped: 'outside_quiet_hours', channels: 0, queued: 0, failed: 0 };
+    return { skipped: 'outside_quiet_hours', channels: 0, queued: 0, failed: 0, discovered: 0 };
   }
   const { pool } = ctx;
   const channels = (
     await pool.query("SELECT * FROM content_channels WHERE enabled = TRUE AND video_posts_per_day > 0 ORDER BY id")
   ).rows;
-  const summary = { channels: channels.length, queued: 0, failed: 0 };
+  const summary = { channels: channels.length, queued: 0, failed: 0, discovered: 0 };
   for (const channel of channels) {
     try {
+      if (!options.skipDiscovery) {
+        const pending = await countPendingCandidates(pool, channel.id, 'video');
+        if (pending < 12) {
+          summary.discovered += await discoverSiteCandidates(ctx, channel).catch(() => 0);
+        }
+      }
       const count = Number(
         (
           await pool.query(
@@ -350,15 +410,35 @@ export async function videoQueueTick(ctx) {
             : Math.max(3, Number(channel.video_posts_per_day) || 1)
         )
       );
-      if (count >= target) continue;
-      const result = await searchQueueVideo(ctx, channel);
-      if (result.ok) summary.queued += 1;
-      else summary.failed += 1;
+      let added = 0;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const includePending = count + added < target;
+        const candidate = await claimCandidate(pool, channel.id, 'video', { includePending });
+        if (!candidate) break;
+        const result = await materializeVideoCandidate(ctx, channel, candidate);
+        if (result.ok) {
+          added += 1;
+          summary.queued += 1;
+        } else {
+          summary.failed += 1;
+        }
+      }
     } catch {
       summary.failed += 1;
     }
   }
   return summary;
+}
+
+export async function videoRefill(ctx, channelId = 0) {
+  const { pool } = ctx;
+  await purgeExpiredCandidates(pool);
+  let discoveredTorrents = 0;
+  if (Number(channelId) > 0) {
+    discoveredTorrents = await discoverTorrentCandidates(pool, Number(channelId), { env: process.env }).catch(() => 0);
+  }
+  const tick = await videoQueueTick(ctx, { skipDiscovery: false });
+  return { discoveredTorrents, tick };
 }
 
 export async function consumeQueuedVideo(ctx, post) {

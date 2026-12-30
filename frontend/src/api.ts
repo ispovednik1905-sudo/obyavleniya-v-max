@@ -447,6 +447,58 @@ export async function getContentVideoStatus(
   return adminRequest(token, `/admin/content/video/status?${params.toString()}`);
 }
 
+export type ContentVideoCandidate = {
+  id: number;
+  sourceType: string;
+  status: string;
+  title: string;
+  sourceUrl: string;
+  sourceSite: string;
+  sizeBytes: number | null;
+  seeders: number | null;
+  durationSeconds: number | null;
+  query: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export async function getContentVideoCandidates(
+  token: string | null,
+  channelId: number
+): Promise<{ candidates: ContentVideoCandidate[] }> {
+  const params = new URLSearchParams({ channelId: String(channelId) });
+  return adminRequest(token, `/admin/content/video/candidates?${params.toString()}`);
+}
+
+export async function approveContentVideoCandidate(
+  token: string | null,
+  channelId: number,
+  candidateId: number
+): Promise<{ ok: true }> {
+  return adminRequest(token, `/admin/content/video/candidates/${candidateId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ channelId }),
+  });
+}
+
+export async function rejectContentVideoCandidate(
+  token: string | null,
+  channelId: number,
+  candidateId: number
+): Promise<{ ok: true }> {
+  return adminRequest(token, `/admin/content/video/candidates/${candidateId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ channelId }),
+  });
+}
+
+export async function deleteContentVideoQueueItem(
+  token: string | null,
+  videoId: number
+): Promise<{ ok: true }> {
+  return adminRequest(token, `/admin/content/video/${videoId}`, { method: 'DELETE' });
+}
+
 export type TorrentSearchResult = {
   source: string;
   provider: string;
