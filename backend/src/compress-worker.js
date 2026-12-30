@@ -3,7 +3,7 @@ import { loadConfig } from './config.js';
 import { isQuietHours, msUntilQuietStart } from './quiet-hours.js';
 import { createPool } from './db.js';
 import { createMediaStorage } from './upload.js';
-import { videoQueueTick } from './content/video-first.js';
+import { videoQueueTick, videoRefill } from './content/video-first.js';
 import { ingestTorrent } from './content/torrent-ingest.js';
 import {
   HEAVY_QUEUE_NAME,
@@ -26,6 +26,14 @@ const ctx = { pool, config, storage };
 
 const handlers = {
   [JOB_NAMES.videoQueueTick]: () => videoQueueTick(ctx),
+  [JOB_NAMES.videoRefill]: async (job, token) => {
+    if (!isQuietHours()) {
+      const delay = Math.max(1000, msUntilQuietStart());
+      await job.moveToDelayed(Date.now() + delay, token);
+      throw new DelayedError();
+    }
+    return videoRefill(ctx, Number(job?.data?.channelId) || 0);
+  },
   [JOB_NAMES.ingestTorrent]: async (job, token) => {
     if (!isQuietHours()) {
       const delay = Math.max(1000, msUntilQuietStart());

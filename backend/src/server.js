@@ -1,6 +1,6 @@
 import { loadConfig } from './config.js';
 import { createPool } from './db.js';
-import { createQueue, createRedisConnection } from './queue.js';
+import { createHeavyQueue, createQueue, createRedisConnection } from './queue.js';
 import { buildApp } from './app.js';
 
 const config = loadConfig();
@@ -12,8 +12,9 @@ const readyRedis = createRedisConnection(config, {
 });
 const queueConnection = createRedisConnection(config);
 const queue = createQueue(queueConnection);
+const heavyQueue = createHeavyQueue(queueConnection);
 
-const app = await buildApp({ config, pool, queue, redis: readyRedis });
+const app = await buildApp({ config, pool, queue, heavyQueue, redis: readyRedis });
 
 let shuttingDown = false;
 async function shutdown(signal) {

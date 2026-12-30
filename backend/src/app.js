@@ -23,7 +23,7 @@ import { registerAdsRoutes } from './routes/ads.js';
 
 const RATE_LIMIT_EXEMPT = new Set(['/api/health', '/api/ready', '/api/webhook/vk', '/api/max/webhook']);
 
-export async function buildApp({ config, pool, queue, redis, logger = true }) {
+export async function buildApp({ config, pool, queue, heavyQueue = null, redis, logger = true }) {
   const app = Fastify({
     logger: logger === false ? false : { level: config.logLevel },
     trustProxy: config.trustProxy,
@@ -57,7 +57,7 @@ export async function buildApp({ config, pool, queue, redis, logger = true }) {
   const vk = createVkClient({ apiUrl: config.vkApiUrl, apiVersion: config.vkApiVersion });
   await storage.ensureDirectories();
 
-  const ctx = { app, config, pool, queue, redis, auth, secrets, storage, vk };
+  const ctx = { app, config, pool, queue, heavyQueue, redis, auth, secrets, storage, vk };
   const requestLimiter = createSlidingWindowLimiter({
     limit: config.quotas.requestsPerMinute,
     windowMs: 60_000,

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileTypeFromFile } from 'file-type';
 import { isPathInside, parseTorrentMaxBytes, VIDEO_TORRENT_EXTENSIONS } from '../torrent-utils.js';
+import { markTorrentCandidateQueued } from './video-candidates.js';
 
 export async function ingestTorrent(ctx, job, env = process.env) {
   const data = job?.data || {};
@@ -52,6 +53,7 @@ export async function ingestTorrent(ctx, job, env = process.env) {
     [String(data.hash)]
   );
   if (existing.rows[0]) {
+    await markTorrentCandidateQueued(ctx.pool, channelId, String(data.hash)).catch(() => {});
     return { queued: true, queueId: existing.rows[0].id, path: filePath, size: stat.size, mediaMime, duplicate: true };
   }
   const inserted = await ctx.pool.query(
@@ -72,5 +74,6 @@ export async function ingestTorrent(ctx, job, env = process.env) {
       JSON.stringify({ receivedAt: new Date().toISOString(), torrentHash: meta.torrent.hash }),
     ]
   );
+  await markTorrentCandidateQueued(ctx.pool, channelId, String(data.hash)).catch(() => {});
   return { queued: true, queueId: inserted.rows[0]?.id, path: filePath, size: stat.size, mediaMime };
 }

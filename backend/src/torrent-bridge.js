@@ -2,9 +2,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { createPool } from './db.js';
-import { fetchNewsItems } from './content/news.js';
 import { isQuietHours } from './quiet-hours.js';
-import { downloadTorrent, searchTorrents } from './torrent-search.js';
+import {
+  claimCandidate,
+  countPendingCandidates,
+  discoverTorrentCandidates,
+  markCandidateStatus,
+  purgeExpiredCandidates,
+} from './content/video-candidates.js';
+import { downloadTorrent } from './torrent-search.js';
 import {
   JOB_NAMES,
   createHeavyQueue,
@@ -20,7 +26,6 @@ import {
 } from './torrent-utils.js';
 
 const SEEN_KEY = 'torrent-bridge:seen';
-const AUTO_SEEN_KEY = 'torrent-bridge:auto-seen';
 const LOCK_TTL_SECONDS = 300;
 const config = loadConfig();
 const pool = createPool(config);
@@ -35,13 +40,8 @@ const pollIntervalMs = Math.max(5000, Number(process.env.TORRENT_POLL_INTERVAL_M
 const license = String(process.env.TORRENT_LICENSE || 'unknown');
 const autoFillEnabled = String(process.env.TORRENT_AUTO_FILL || '1') !== '0';
 const queueTarget = Math.max(1, Number(process.env.TORRENT_QUEUE_TARGET) || 3);
-const minSeeders = Math.max(1, Number(process.env.TORRENT_MIN_SEEDERS) || 5);
 const autoFillIntervalMs = Math.max(60000, Number(process.env.TORRENT_AUTO_FILL_INTERVAL_MS) || 300000);
 const autoFillChannelId = Number(process.env.TORRENT_CHANNEL_ID || 0);
-const autoFillFallbackQueries = String(process.env.TORRENT_AUTO_QUERIES || '')
-  .split(/[\n,;]+/)
-  .map((query) => query.trim())
-  .filter(Boolean);
 
 const redisConnection = createRedisConnection(config);
 const queueConnection = createRedisConnection(config);
@@ -256,13 +256,6 @@ async function tick() {
   }
 }
 
-function isVideoTorrentResult(item) {
-  const text = `${item?.title || ''} ${item?.category || ''}`.toLowerCase();
-  const videoMarker = /(видео|фильм|сериал|кино|мульт|клип|док|video|movie|tv|hd|web|bdrip|hdr|1080|720|480|360|mp4|mkv|avi|mov|трейлер|обзор)/;
-  const excluded = /(музык|песн|альбом|mp3|flac|книг|pdf|epub|игр|софт|программ|repack)/;
-  return videoMarker.test(text) && !excluded.test(text);
-}
-
 async function countReadyVideos() {
   if (!autoFillChannelId) return 0;
   const result = await pool.query(
@@ -272,81 +265,60 @@ async function countReadyVideos() {
   return Number(result.rows[0]?.count) || 0;
 }
 
-async function loadVideoTopics(limit = 8) {
-  if (!autoFillChannelId) return [];
-  const result = await pool.query(
-    `SELECT topic FROM content_posts
-     WHERE channel_id = $1 AND ctype = 'video' AND status = 'planned'
-       AND btrim(coalesce(topic, '')) <> ''
-     ORDER BY publish_at ASC NULLS LAST, id ASC
-     LIMIT $2`,
-    [autoFillChannelId, limit]
-  );
-  return result.rows.map((row) => String(row.topic || '').trim()).filter(Boolean);
+async function discoverTorrents() {
+  if (!autoFillEnabled || !autoFillChannelId) return;
+  await purgeExpiredCandidates(pool).catch(() => {});
+  const pending = await countPendingCandidates(pool, autoFillChannelId, 'torrent');
+  if (pending >= 20) return;
+  try {
+    const added = await discoverTorrentCandidates(pool, autoFillChannelId, { env: process.env });
+    if (added > 0) log('AUTO_FOUND', { added, pending });
+  } catch (error) {
+    log('AUTO_SEARCH_ERR', error?.message || error);
+  }
 }
 
-async function autoFillTorrents() {
-  if (!autoFillEnabled || !autoFillChannelId || !isQuietHours()) return;
-  const ready = await countReadyVideos();
-  if (ready >= queueTarget) return;
-  const needed = queueTarget - ready;
-  const topics = await loadVideoTopics(Math.max(needed + 2, 5));
-  let newsQueries = [];
-  try {
-    const news = await fetchNewsItems({ limit: 8 });
-    newsQueries = news.slice(0, 3).map((item) => item.title);
-  } catch (error) {
-    log('AUTO_NEWS_ERR', error?.message || error);
-  }
-  const queries = [...new Set([...topics, ...newsQueries, ...autoFillFallbackQueries])];
-  if (!queries.length) return;
+async function fillTorrentCandidates() {
+  if (!autoFillEnabled || !autoFillChannelId) return;
   let added = 0;
-  for (const topic of queries) {
-    if (added >= needed || stopping) break;
-    let searchResult;
+  for (let attempt = 0; attempt < 10 && !stopping; attempt += 1) {
+    const ready = await countReadyVideos();
+    const includePending = ready < queueTarget;
+    const candidate = await claimCandidate(pool, autoFillChannelId, 'torrent', { includePending });
+    if (!candidate) break;
     try {
-      searchResult = await searchTorrents(topic.slice(0, 120), { limit: 10, env: process.env });
+      await downloadTorrent(
+        {
+          source: candidate.torrent_source,
+          provider: candidate.torrent_provider,
+          id: candidate.torrent_id,
+          title: candidate.title,
+          sizeBytes: Number(candidate.size_bytes) || undefined,
+          magnet: candidate.magnet || undefined,
+          torrentUrl: candidate.torrent_url || undefined,
+        },
+        process.env
+      );
+      added += 1;
+      log(
+        'AUTO_ADDED',
+        candidate.torrent_source,
+        candidate.torrent_provider,
+        String(candidate.title || '').slice(0, 80),
+        candidate.size_bytes,
+        candidate.seeders
+      );
     } catch (error) {
-      log('AUTO_SEARCH_ERR', topic.slice(0, 60), error?.message || error);
-      continue;
-    }
-    const candidates = (searchResult.results || [])
-      .filter(
-        (item) =>
-          Number(item.sizeBytes) > 0 &&
-          Number(item.sizeBytes) <= maxBytes &&
-          Number(item.seeders) >= minSeeders &&
-          isVideoTorrentResult(item)
-      )
-      .sort((a, b) => b.seeders - a.seeders || a.sizeBytes - b.sizeBytes);
-    for (const item of candidates) {
-      if (added >= needed) break;
-      const key = item.hash || `${item.source}:${item.provider}:${item.id}`;
-      if (await redisConnection.sismember(AUTO_SEEN_KEY, key)) continue;
-      try {
-        await downloadTorrent(
-          {
-            source: item.source,
-            provider: item.provider,
-            id: item.id,
-            title: item.title,
-            sizeBytes: item.sizeBytes,
-            magnet: item.magnet || undefined,
-            torrentUrl: item.torrentUrl || undefined,
-          },
-          process.env
-        );
-        await redisConnection.sadd(AUTO_SEEN_KEY, key);
-        added += 1;
-        log('AUTO_ADDED', item.source, item.provider, item.title.slice(0, 80), item.sizeBytes, item.seeders);
-        break;
-      } catch (error) {
-        await redisConnection.sadd(AUTO_SEEN_KEY, key);
-        log('AUTO_ADD_ERR', item.source, item.provider, String(error?.message || error).slice(0, 120));
-      }
+      await markCandidateStatus(pool, candidate.id, 'failed', String(error?.message || error).slice(0, 200));
+      log(
+        'AUTO_ADD_ERR',
+        candidate.torrent_source,
+        candidate.torrent_provider,
+        String(error?.message || error).slice(0, 120)
+      );
     }
   }
-  if (added > 0) log('AUTO_FILL', { ready, needed, added });
+  if (added > 0) log('AUTO_FILL', { added });
 }
 
 async function shutdown(signal) {
@@ -386,8 +358,9 @@ while (!stopping) {
     await tick();
     if (Date.now() - lastAutoFillAt >= autoFillIntervalMs) {
       lastAutoFillAt = Date.now();
-      await autoFillTorrents();
+      await discoverTorrents();
     }
+    await fillTorrentCandidates();
   } catch (error) {
     log('TICK_ERR', error?.message || error);
   }
