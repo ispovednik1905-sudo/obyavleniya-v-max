@@ -372,6 +372,17 @@ export type ContentVideoStatusItem = {
   id: number;
   status: string;
   postId: number | null;
+  post: {
+    id: number;
+    topic: string;
+    publishAt: string | null;
+    status: string;
+  } | null;
+  slot: {
+    id: number;
+    topic: string;
+    publishAt: string | null;
+  } | null;
   sourceSite: string;
   sourceUrl: string;
   title: string;

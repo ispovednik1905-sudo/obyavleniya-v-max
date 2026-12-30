@@ -521,13 +521,21 @@ export function registerContentRoutes(app, ctx) {
     }
     const channel = await loadChannel(pool, channelId);
     if (!channel) throw appErrors.contentChannelNotFound();
+    await pool.query(
+      `DELETE FROM content_video_queue q
+       USING content_posts p
+       WHERE q.post_id = p.id AND p.status = 'sent' AND q.channel_id = $1`,
+      [channelId]
+    );
     const [queueResult, postsResult] = await Promise.all([
       pool.query(
-        `SELECT id, status, post_id, source_site, source_url, title, duration_seconds,
-                media_path, media_mime, video_meta, error, updated_at
-         FROM content_video_queue
-         WHERE channel_id = $1
-         ORDER BY id DESC
+        `SELECT q.id, q.status, q.post_id, q.source_site, q.source_url, q.title, q.duration_seconds,
+                q.media_path, q.media_mime, q.video_meta, q.error, q.updated_at,
+                p.topic AS post_topic, p.publish_at AS post_publish_at, p.status AS post_status
+         FROM content_video_queue q
+         LEFT JOIN content_posts p ON p.id = q.post_id
+         WHERE q.channel_id = $1
+         ORDER BY q.id DESC
          LIMIT 50`,
         [channelId]
       ),
@@ -546,6 +554,15 @@ export function registerContentRoutes(app, ctx) {
       id: Number(row.id),
       status: row.status,
       postId: row.post_id ? Number(row.post_id) : null,
+      post: row.post_id
+        ? {
+            id: Number(row.post_id),
+            topic: row.post_topic || '',
+            publishAt: row.post_publish_at || null,
+            status: row.post_status || '',
+          }
+        : null,
+      slot: null,
       sourceSite: row.source_site || '',
       sourceUrl: row.source_url || '',
       title: row.title || '',
@@ -555,6 +572,18 @@ export function registerContentRoutes(app, ctx) {
       error: row.error || null,
       updatedAt: row.updated_at,
     }));
+    const assignedPostIds = new Set(
+      queue.filter((item) => item.status === 'assigned' && item.postId).map((item) => item.postId)
+    );
+    const plannedSlots = postsResult.rows
+      .filter((row) => row.status === 'planned' && !assignedPostIds.has(Number(row.id)))
+      .map((row) => ({ id: Number(row.id), topic: row.topic || '', publishAt: row.publish_at || null }));
+    queue
+      .filter((item) => item.status === 'ready')
+      .sort((a, b) => a.id - b.id)
+      .forEach((item, index) => {
+        item.slot = plannedSlots[index] || null;
+      });
     const counts = {
       ready: queue.filter((item) => item.status === 'ready').length,
       assigned: queue.filter((item) => item.status === 'assigned').length,
