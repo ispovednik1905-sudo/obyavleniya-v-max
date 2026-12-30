@@ -9,9 +9,10 @@ import { createPlusVibeClient, PlusVibeError } from './plusvibe.js';
 import { appendVideoAttribution, videoSettingsFromChannel } from './video.js';
 import {
   buildSearchQueries,
+  cleanSearchQuery,
   composePhotoCover,
   downloadPhotoCandidate,
-  pickBestPhotoCandidate,
+  rankPhotoCandidates,
   searchPhotoCandidates,
 } from './image-search.js';
 import { consumeQueuedVideo } from './video-first.js';
@@ -751,11 +752,11 @@ async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate })
     const relevance = Math.max(0, Math.min(1, Number(obj.relevance) || 0));
     const matches =
       obj.matches !== false &&
-      relevance >= 0.45 &&
+      relevance >= 0.35 &&
       obj.watermark !== true &&
       obj.brands !== true &&
-      obj.text !== true &&
-      obj.unsafe !== true;
+      obj.unsafe !== true &&
+      !(obj.text === true && relevance < 0.5);
     return { matches, raw: obj, issues };
   } catch (error) {
     console.warn(`photo vision check failed: ${error?.message || error}`);
@@ -763,18 +764,63 @@ async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate })
   }
 }
 
+async function generatePhotoQueries(ctx, { channel, post, generated }) {
+  const fallback = buildSearchQueries(post, generated);
+  try {
+    const client = providerClient(ctx);
+    if (!client.configured) return fallback;
+    const model = effectiveModel(channel, 'text_model', ctx.config.plusvibeTextModel);
+    const result = await client.chatJson({
+      model,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Ты подбираешь English-запросы для поиска РЕАЛЬНЫХ ФОТО (не схем, не графиков, без текста и логотипов) для иллюстрации к посту русскоязычного канала про ИИ и бизнес. Верни строго JSON {"queries":["...","..."]}: 2 коротких запроса по 2-5 слов на английском, описывающих визуальную сцену, предметы или людей по смыслу поста.',
+        },
+        {
+          role: 'user',
+          content: `Тема: ${post.topic || ''}\nЗаголовок: ${generated.title || post.title || ''}\nТекст: ${String(generated.text || post.text || '')
+            .replace(/<[^>]*>/g, ' ')
+            .slice(0, 700)}`,
+        },
+      ],
+      maxTokens: 160,
+      temperature: 0.4,
+    });
+    await recordUsage(ctx.pool, {
+      channelId: post.channel_id,
+      postId: post.id,
+      kind: 'text',
+      model,
+      usage: result.usage,
+      costRub: result.costRub,
+    });
+    const list = Array.isArray(result?.obj?.queries)
+      ? result.obj.queries
+          .map((item) => cleanSearchQuery(item, 80))
+          .filter(Boolean)
+          .slice(0, 2)
+      : [];
+    if (list.length) return list;
+  } catch (error) {
+    console.warn(`photo queries generation failed: ${error?.message || error}`);
+  }
+  return fallback;
+}
+
 async function findPhotoCover(ctx, { channel, post, generated, history }) {
   const storage = ctx.storage;
   if (!storage) return null;
   if (String(process.env.IMAGE_SEARCH_ENABLED ?? '1') === '0') return null;
   if (process.env.NODE_ENV === 'test' && String(process.env.IMAGE_SEARCH_ENABLED) !== '1') return null;
-  const queries = buildSearchQueries(post, generated);
+  const queries = await generatePhotoQueries(ctx, { channel, post, generated });
   if (!queries.length) return null;
-  const candidates = await searchPhotoCandidates(queries, { limit: 14 });
+  const candidates = await searchPhotoCandidates(queries, { limit: 18 });
   if (!candidates.length) return null;
   const downloaded = (
     await Promise.all(
-      candidates.slice(0, 8).map((candidate) => downloadPhotoCandidate(candidate).catch(() => null))
+      candidates.slice(0, 10).map((candidate) => downloadPhotoCandidate(candidate).catch(() => null))
     )
   ).filter(Boolean);
   if (!downloaded.length) return null;
@@ -786,12 +832,23 @@ async function findPhotoCover(ctx, { channel, post, generated, history }) {
   );
   const pool = fresh.length ? fresh : downloaded;
   const target = targetCoverSize(channel);
-  const best = pickBestPhotoCandidate(pool.slice(0, 5), {
+  const ranked = rankPhotoCandidates(pool.slice(0, 8), {
     targetRatio: target.width / target.height,
   });
-  if (!best) return null;
-  const qa = await runPhotoVisionCheck(ctx, { channel, post, generated, candidate: best });
-  if (!qa.matches) return null;
+  let best = null;
+  let qa = null;
+  for (const candidate of ranked.slice(0, 3)) {
+    const result = await runPhotoVisionCheck(ctx, { channel, post, generated, candidate });
+    if (result.matches) {
+      best = candidate;
+      qa = result;
+      break;
+    }
+    console.warn(
+      `photo candidate rejected: ${candidate.provider} ${candidate.sourceSite} relevance=${result.raw?.relevance ?? 'n/a'} issues=${(result.issues || []).join('; ').slice(0, 120)}`
+    );
+  }
+  if (!best || !qa) return null;
   const overlayTitle = String(generated.title || post.title || post.topic || '').trim();
   const composed = await composePhotoCover(best, {
     width: target.width,

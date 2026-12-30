@@ -2,10 +2,10 @@ import sharp from 'sharp';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
-const MIN_WIDTH = 1200;
-const MIN_HEIGHT = 650;
-const MIN_RATIO = 1.05;
-const MAX_RATIO = 2.8;
+const MIN_WIDTH = 1100;
+const MIN_HEIGHT = 600;
+const MIN_RATIO = 0.9;
+const MAX_RATIO = 3.0;
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 const BLACKLISTED_HOSTS = [
@@ -407,7 +407,7 @@ async function searchWebImages(query, limit = 5) {
   return results.flat().slice(0, limit);
 }
 
-export async function searchPhotoCandidates(queries, { limit = 16 } = {}) {
+export async function searchPhotoCandidates(queries, { limit = 18 } = {}) {
   const list = Array.isArray(queries) ? queries.filter(Boolean).slice(0, 2) : [];
   if (!list.length) return [];
   const tasks = [];
@@ -446,7 +446,7 @@ export async function searchPhotoCandidates(queries, { limit = 16 } = {}) {
 export async function downloadPhotoCandidate(candidate) {
   if (!candidate || !/^https?:\/\//i.test(String(candidate.imageUrl || ''))) return null;
   if (isBlacklistedImageHost(candidate.imageUrl)) return null;
-  const { signal, clear } = timeoutSignal(20_000);
+  const { signal, clear } = timeoutSignal(12_000);
   try {
     const response = await fetch(candidate.imageUrl, {
       redirect: 'follow',
@@ -489,23 +489,23 @@ export async function downloadPhotoCandidate(candidate) {
 
 const PROVIDER_SCORE = { openverse: 30, wikimedia: 30, bing: 22, ddg: 20, web: 10 };
 
-export function pickBestPhotoCandidate(candidates, { targetRatio = 1.75 } = {}) {
-  let best = null;
-  let bestScore = -Infinity;
-  for (const candidate of candidates || []) {
-    if (!candidate) continue;
-    const ratio = (Number(candidate.width) || 0) / (Number(candidate.height) || 1);
-    const providerScore = PROVIDER_SCORE[candidate.provider] ?? 0;
-    const sizeScore = Math.min(1, (Number(candidate.width) || 0) / 2400) * 20;
-    const ratioScore = Math.max(0, 25 - Math.abs(ratio - targetRatio) * 25);
-    const licenseScore = candidate.attributionRequired ? 0 : 5;
-    const score = providerScore + sizeScore + ratioScore + licenseScore;
-    if (score > bestScore) {
-      bestScore = score;
-      best = candidate;
-    }
-  }
-  return best;
+export function rankPhotoCandidates(candidates, { targetRatio = 1.75 } = {}) {
+  return (candidates || [])
+    .filter(Boolean)
+    .map((candidate) => {
+      const ratio = (Number(candidate.width) || 0) / (Number(candidate.height) || 1);
+      const providerScore = PROVIDER_SCORE[candidate.provider] ?? 0;
+      const sizeScore = Math.min(1, (Number(candidate.width) || 0) / 2400) * 20;
+      const ratioScore = Math.max(0, 25 - Math.abs(ratio - targetRatio) * 25);
+      const licenseScore = candidate.attributionRequired ? 0 : 5;
+      return { candidate, score: providerScore + sizeScore + ratioScore + licenseScore };
+    })
+    .sort((a, b) => b.score - a.score)
+    .map((item) => item.candidate);
+}
+
+export function pickBestPhotoCandidate(candidates, options = {}) {
+  return rankPhotoCandidates(candidates, options)[0] || null;
 }
 
 function escapeXml(value) {
