@@ -491,6 +491,7 @@ export const ru: Record<string, string> = {
   'content.videoStatus.fallback': 'обложка (fallback)',
   'content.videoStatus.waiting': 'ожидает видео',
   'content.videoStatus.waitingRetry': 'ждёт видео: {error}',
+  'content.post.photoSource': 'Источник фото',
   'content.post.upload': 'Загрузить скриншот',
   'content.post.uploading': 'Загрузка…',
   'content.post.uploaded': 'Скриншот загружен',

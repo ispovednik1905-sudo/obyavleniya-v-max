@@ -196,6 +196,7 @@ function postListResponse(row) {
     maxMessageId: row.max_message_id || null,
     pinned: Boolean(row.pinned),
     videoMeta: row.video_meta && typeof row.video_meta === 'object' ? row.video_meta : {},
+    imageMeta: row.image_meta && typeof row.image_meta === 'object' ? row.image_meta : {},
     error: row.error || null,
     generatedAt: row.generated_at,
     sentAt: row.sent_at,

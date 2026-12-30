@@ -1207,6 +1207,17 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
             ) : (
               <p className="muted">{t('content.post.noMedia')}</p>
             )}
+            {detail.imageMeta?.search?.sourceUrl ? (
+              <p className="muted">
+                {t('content.post.photoSource')}:{' '}
+                <a href={detail.imageMeta.search.sourceUrl} target="_blank" rel="noreferrer">
+                  {detail.imageMeta.search.author ||
+                    detail.imageMeta.search.sourceSite ||
+                    detail.imageMeta.search.provider}
+                </a>
+                {detail.imageMeta.search.license ? ` · ${detail.imageMeta.search.license}` : ''}
+              </p>
+            ) : null}
           </div>
           <div className="content-plan-row">
             <label>
