@@ -477,6 +477,8 @@ export const ru: Record<string, string> = {
   'content.videoStatus.candidatesEmpty': 'Ничего не найдено',
   'content.videoStatus.candidatesHint':
     'Видео с ссылкой на оригинал: отклоните «Не подходит» или оставьте — оно будет скачано автоматически; «Скачать» ускоряет загрузку.',
+  'content.videoStatus.showMore': 'Показать ещё ({count})',
+  'content.postList.title': 'Список постов ({count})',
   'content.videoStatus.col.publishAt': 'Публикация',
   'content.videoStatus.col.topic': 'Тема',
   'content.videoStatus.col.video': 'Видео',

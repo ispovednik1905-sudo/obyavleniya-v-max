@@ -340,6 +340,17 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [videoStatus, setVideoStatus] = useState<ContentVideoStatus | null>(null);
   const [videoCandidates, setVideoCandidates] = useState<ContentVideoCandidate[]>([]);
+  const [candidateVisible, setCandidateVisible] = useState(10);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('contentAdmin.sections') || '{}') as Record<
+        string,
+        boolean
+      >;
+    } catch {
+      return {};
+    }
+  });
   const [videoDeleteBusy, setVideoDeleteBusy] = useState<number | null>(null);
   const [candidateBusy, setCandidateBusy] = useState<number | null>(null);
   const [videoStatusLoading, setVideoStatusLoading] = useState(false);
@@ -867,6 +878,22 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
   const detailBusy = Boolean(detail && ['generating', 'sending'].includes(detail.status));
   const readyVideos = (videoStatus?.queue || []).filter((item) => item.status === 'ready');
 
+  function isSectionOpen(key: string, fallback: boolean) {
+    return openSections[key] ?? fallback;
+  }
+
+  function toggleSection(key: string, fallback: boolean) {
+    setOpenSections((current) => {
+      const next = { ...current, [key]: !(current[key] ?? fallback) };
+      try {
+        window.localStorage.setItem('contentAdmin.sections', JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  }
+
   async function handleRejectQueueVideo(id: number) {
     if (!window.confirm(t('content.videoStatus.deleteConfirm'))) return;
     setVideoDeleteBusy(id);
@@ -1248,151 +1275,221 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                   mode: videoStatus.settings.videoDownloadMode,
                 })}
               </p>
-              <h4>{t('content.videoStatus.queueTitle', { count: videoStatus.queue.length })}</h4>
-              {videoStatus.queue.length === 0 ? (
-                <p className="muted">{t('content.videoStatus.queueEmpty')}</p>
-              ) : (
-                <table className="content-table">
-                  <thead>
-                    <tr>
-                      <th>{t('content.videoStatus.col.title')}</th>
-                      <th>{t('content.videoStatus.col.post')}</th>
-                      <th>{t('content.videoStatus.col.status')}</th>
-                      <th>{t('content.videoStatus.col.source')}</th>
-                      <th>{t('content.videoStatus.col.duration')}</th>
-                      <th>{t('content.videoStatus.col.compression')}</th>
-                      <th>{t('content.videoStatus.col.preview')}</th>
-                      <th>{t('content.videoStatus.col.actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {videoStatus.queue.map((item) => (
-                      <tr key={item.id}>
-                        <td>{item.title || `#${item.id}`}</td>
-                        <td>
-                          {item.post
-                            ? `#${item.post.id} ${item.post.topic}${item.post.publishAt ? ` · ${formatDateTime(item.post.publishAt, activeTimezone)}` : ''}`
-                            : item.slot
-                              ? t('content.videoStatus.plannedSlot', {
-                                  id: item.slot.id,
-                                  topic: item.slot.topic,
-                                  date: item.slot.publishAt ? formatDateTime(item.slot.publishAt, activeTimezone) : '',
-                                })
-                              : t('content.videoStatus.free')}
-                        </td>
-                        <td>{t(`content.videoStatus.status.${item.status}` as const)}</td>
-                        <td>{item.sourceSite || '—'}</td>
-                        <td>{item.durationSeconds ? `${Math.round(item.durationSeconds)} c` : '—'}</td>
-                        <td>
-                          {item.compression
-                            ? `${item.compression.height || '—'}p · ${item.compression.passes || 0} pass · ${formatBytes(item.compression.size) || '—'}`
-                            : item.mediaMime || '—'}
-                        </td>
-                        <td>
-                          {item.previewUrl ? (
-                            <a href={item.previewUrl} target="_blank" rel="noreferrer">
-                              {t('content.videoStatus.watch')}
-                            </a>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={videoDeleteBusy === item.id}
-                            onClick={() => void handleRejectQueueVideo(item.id)}
-                          >
-                            {videoDeleteBusy === item.id
-                              ? t('common.loading')
-                              : t('content.videoStatus.reject')}
-                          </button>
-                        </td>
+              <button
+                type="button"
+                className="section-toggle"
+                onClick={() => toggleSection('videoQueue', true)}
+              >
+                <span className="chevron">{isSectionOpen('videoQueue', true) ? '▾' : '▸'}</span>
+                <h4>{t('content.videoStatus.queueTitle', { count: videoStatus.queue.length })}</h4>
+              </button>
+              {isSectionOpen('videoQueue', true) ? (
+                videoStatus.queue.length === 0 ? (
+                  <p className="muted">{t('content.videoStatus.queueEmpty')}</p>
+                ) : (
+                  <table className="content-table compact">
+                    <colgroup>
+                      <col style={{ width: '19%' }} />
+                      <col style={{ width: '27%' }} />
+                      <col style={{ width: '8%' }} />
+                      <col style={{ width: '9%' }} />
+                      <col style={{ width: '8%' }} />
+                      <col style={{ width: '12%' }} />
+                      <col style={{ width: '6%' }} />
+                      <col style={{ width: '11%' }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>{t('content.videoStatus.col.title')}</th>
+                        <th>{t('content.videoStatus.col.post')}</th>
+                        <th>{t('content.videoStatus.col.status')}</th>
+                        <th>{t('content.videoStatus.col.source')}</th>
+                        <th>{t('content.videoStatus.col.duration')}</th>
+                        <th>{t('content.videoStatus.col.compression')}</th>
+                        <th>{t('content.videoStatus.col.preview')}</th>
+                        <th>{t('content.videoStatus.col.actions')}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              <h4>{t('content.videoStatus.candidatesTitle', { count: videoCandidates.length })}</h4>
-              <p className="muted">{t('content.videoStatus.candidatesHint')}</p>
-              {videoCandidates.length === 0 ? (
-                <p className="muted">{t('content.videoStatus.candidatesEmpty')}</p>
-              ) : (
-                <table className="content-table">
-                  <thead>
-                    <tr>
-                      <th>{t('content.videoStatus.col.title')}</th>
-                      <th>{t('content.videoStatus.col.original')}</th>
-                      <th>{t('content.videoStatus.col.source')}</th>
-                      <th>{t('content.videoStatus.col.found')}</th>
-                      <th>{t('content.videoStatus.col.actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {videoCandidates.map((candidate) => (
-                      <tr key={candidate.id}>
-                        <td>{candidate.title || `#${candidate.id}`}</td>
-                        <td>
-                          {candidate.sourceUrl ? (
-                            <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">
-                              {t('content.videoStatus.openOriginal')}
-                            </a>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td>
-                          {candidate.sourceType === 'torrent'
-                            ? `торрент${candidate.sourceSite ? ` · ${candidate.sourceSite}` : ''}`
-                            : candidate.sourceSite || 'видео'}
-                          {candidate.seeders !== null ? ` · сиды ${candidate.seeders}` : ''}
-                        </td>
-                        <td>{formatDateTime(candidate.createdAt, activeTimezone)}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={candidateBusy === candidate.id}
-                            onClick={() => void handleCandidateAction(candidate.id, 'approve')}
-                          >
-                            {t('content.videoStatus.approve')}
-                          </button>{' '}
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={candidateBusy === candidate.id}
-                            onClick={() => void handleCandidateAction(candidate.id, 'reject')}
-                          >
-                            {t('content.videoStatus.reject')}
-                          </button>
-                        </td>
+                    </thead>
+                    <tbody>
+                      {videoStatus.queue.map((item) => {
+                        const titleText = item.title || `#${item.id}`;
+                        const slotText = item.post
+                          ? `#${item.post.id} ${item.post.topic}${item.post.publishAt ? ` · ${formatDateTime(item.post.publishAt, activeTimezone)}` : ''}`
+                          : item.slot
+                            ? t('content.videoStatus.plannedSlot', {
+                                id: item.slot.id,
+                                topic: item.slot.topic,
+                                date: item.slot.publishAt
+                                  ? formatDateTime(item.slot.publishAt, activeTimezone)
+                                  : '',
+                              })
+                            : t('content.videoStatus.free');
+                        const compressionText = item.compression
+                          ? `${item.compression.height || '—'}p · ${item.compression.passes || 0} pass · ${formatBytes(item.compression.size) || '—'}`
+                          : item.mediaMime || '—';
+                        return (
+                          <tr key={item.id}>
+                            <td title={titleText}>{titleText}</td>
+                            <td title={slotText}>{slotText}</td>
+                            <td>{t(`content.videoStatus.status.${item.status}` as const)}</td>
+                            <td title={item.sourceSite || ''}>{item.sourceSite || '—'}</td>
+                            <td>{item.durationSeconds ? `${Math.round(item.durationSeconds)} c` : '—'}</td>
+                            <td title={compressionText}>{compressionText}</td>
+                            <td>
+                              {item.previewUrl ? (
+                                <a href={item.previewUrl} target="_blank" rel="noreferrer">
+                                  {t('content.videoStatus.watch')}
+                                </a>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={videoDeleteBusy === item.id}
+                                onClick={() => void handleRejectQueueVideo(item.id)}
+                              >
+                                {videoDeleteBusy === item.id
+                                  ? t('common.loading')
+                                  : t('content.videoStatus.reject')}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )
+              ) : null}
+              <button
+                type="button"
+                className="section-toggle"
+                onClick={() => toggleSection('videoCandidates', false)}
+              >
+                <span className="chevron">{isSectionOpen('videoCandidates', false) ? '▾' : '▸'}</span>
+                <h4>{t('content.videoStatus.candidatesTitle', { count: videoCandidates.length })}</h4>
+              </button>
+              {isSectionOpen('videoCandidates', false) ? (
+                <>
+                  <p className="muted">{t('content.videoStatus.candidatesHint')}</p>
+                  {videoCandidates.length === 0 ? (
+                    <p className="muted">{t('content.videoStatus.candidatesEmpty')}</p>
+                  ) : (
+                    <>
+                      <table className="content-table compact">
+                        <colgroup>
+                          <col style={{ width: '34%' }} />
+                          <col style={{ width: '9%' }} />
+                          <col style={{ width: '20%' }} />
+                          <col style={{ width: '13%' }} />
+                          <col style={{ width: '24%' }} />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th>{t('content.videoStatus.col.title')}</th>
+                            <th>{t('content.videoStatus.col.original')}</th>
+                            <th>{t('content.videoStatus.col.source')}</th>
+                            <th>{t('content.videoStatus.col.found')}</th>
+                            <th>{t('content.videoStatus.col.actions')}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {videoCandidates.slice(0, candidateVisible).map((candidate) => {
+                            const titleText = candidate.title || `#${candidate.id}`;
+                            const sourceText =
+                              candidate.sourceType === 'torrent'
+                                ? `торрент${candidate.sourceSite ? ` · ${candidate.sourceSite}` : ''}`
+                                : candidate.sourceSite || 'видео';
+                            const seedersText =
+                              candidate.seeders !== null ? ` · сиды ${candidate.seeders}` : '';
+                            return (
+                              <tr key={candidate.id}>
+                                <td title={titleText}>{titleText}</td>
+                                <td>
+                                  {candidate.sourceUrl ? (
+                                    <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">
+                                      {t('content.videoStatus.openOriginal')}
+                                    </a>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </td>
+                                <td title={`${sourceText}${seedersText}`}>
+                                  {sourceText}
+                                  {seedersText}
+                                </td>
+                                <td>{formatDateTime(candidate.createdAt, activeTimezone)}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    disabled={candidateBusy === candidate.id}
+                                    onClick={() => void handleCandidateAction(candidate.id, 'approve')}
+                                  >
+                                    {t('content.videoStatus.approve')}
+                                  </button>{' '}
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    disabled={candidateBusy === candidate.id}
+                                    onClick={() => void handleCandidateAction(candidate.id, 'reject')}
+                                  >
+                                    {t('content.videoStatus.reject')}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      {videoCandidates.length > candidateVisible ? (
+                        <button
+                          type="button"
+                          className="secondary-button content-show-more"
+                          onClick={() => setCandidateVisible((value) => value + 10)}
+                        >
+                          {t('content.videoStatus.showMore', {
+                            count: videoCandidates.length - candidateVisible,
+                          })}
+                        </button>
+                      ) : null}
+                    </>
+                  )}
+                </>
+              ) : null}
+              <button
+                type="button"
+                className="section-toggle"
+                onClick={() => toggleSection('videoPosts', false)}
+              >
+                <span className="chevron">{isSectionOpen('videoPosts', false) ? '▾' : '▸'}</span>
+                <h4>{t('content.videoStatus.postsTitle', { count: videoStatus.posts.length })}</h4>
+              </button>
+              {isSectionOpen('videoPosts', false) ? (
+                videoStatus.posts.length === 0 ? (
+                  <p className="muted">{t('content.videoStatus.postsEmpty')}</p>
+                ) : (
+                  <table className="content-table compact">
+                    <colgroup>
+                      <col style={{ width: '14%' }} />
+                      <col style={{ width: '54%' }} />
+                      <col style={{ width: '14%' }} />
+                      <col style={{ width: '18%' }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>{t('content.videoStatus.col.publishAt')}</th>
+                        <th>{t('content.videoStatus.col.topic')}</th>
+                        <th>{t('content.videoStatus.col.status')}</th>
+                        <th>{t('content.videoStatus.col.video')}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              <h4>{t('content.videoStatus.postsTitle', { count: videoStatus.posts.length })}</h4>
-              {videoStatus.posts.length === 0 ? (
-                <p className="muted">{t('content.videoStatus.postsEmpty')}</p>
-              ) : (
-                <table className="content-table">
-                  <thead>
-                    <tr>
-                      <th>{t('content.videoStatus.col.publishAt')}</th>
-                      <th>{t('content.videoStatus.col.topic')}</th>
-                      <th>{t('content.videoStatus.col.status')}</th>
-                      <th>{t('content.videoStatus.col.video')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {videoStatus.posts.map((post) => (
-                      <tr key={post.id}>
-                        <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
-                        <td>{post.topic}</td>
-                        <td>{post.status}</td>
-                        <td>
-                          {post.status === 'sending' && post.hasVideo
+                    </thead>
+                    <tbody>
+                      {videoStatus.posts.map((post) => {
+                        const videoText =
+                          post.status === 'sending' && post.hasVideo
                             ? t('content.post.uploadProgress', { percent: post.uploadProgress || 0 })
                             : post.hasVideo
                               ? t('content.videoStatus.hasVideo')
@@ -1400,13 +1497,20 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                                 ? t('content.videoStatus.fallback')
                                 : post.error
                                   ? t('content.videoStatus.waitingRetry', { error: post.error })
-                                  : t('content.videoStatus.waiting')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+                                  : t('content.videoStatus.waiting');
+                        return (
+                          <tr key={post.id}>
+                            <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
+                            <td title={post.topic}>{post.topic}</td>
+                            <td>{post.status}</td>
+                            <td title={videoText}>{videoText}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )
+              ) : null}
             </>
           ) : videoStatusLoading ? (
             <p className="muted">{t('common.loading')}</p>
@@ -1416,6 +1520,16 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
 
       {section === 'posts' && !detail ? (
         <div className="content-card">
+          <button
+            type="button"
+            className="section-toggle"
+            onClick={() => toggleSection('postList', false)}
+          >
+            <span className="chevron">{isSectionOpen('postList', false) ? '▾' : '▸'}</span>
+            <h4>{t('content.postList.title', { count: posts.length })}</h4>
+          </button>
+          {isSectionOpen('postList', false) ? (
+            <>
           <div className="content-plan-row">
             <label>
               {t('content.plan.month')}
@@ -1452,7 +1566,14 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
           {!postsLoading && posts.length === 0 ? (
             <p className="muted">{t('content.plan.empty')}</p>
           ) : (
-            <table className="content-table">
+            <table className="content-table compact">
+              <colgroup>
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '56%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '10%' }} />
+              </colgroup>
               <thead>
                 <tr>
                   <th>{t('content.table.date')}</th>
@@ -1463,33 +1584,40 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                 </tr>
               </thead>
               <tbody>
-                {filteredPosts.map((post) => (
-                  <tr key={post.id}>
-                    <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
-                    <td>
-                      {post.isManifest ? <span className="badge badge-admin">{t('content.badge.manifest')}</span> : null}{' '}
-                      {post.topic}
-                    </td>
-                    <td>{t(`content.type.${post.ctype}`)}</td>
-                    <td>
-                      <span className={`status-badge status-${post.status}`}>
-                        {t(`content.status.${post.status}`)}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        onClick={() => openPost(post.id)}
-                      >
-                        {t('content.table.open')}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {filteredPosts.map((post) => {
+                  const topicText = `${post.isManifest ? `${t('content.badge.manifest')} ` : ''}${post.topic}`;
+                  return (
+                    <tr key={post.id}>
+                      <td>{formatDateTime(post.publishAt, activeTimezone)}</td>
+                      <td title={topicText}>
+                        {post.isManifest ? (
+                          <span className="badge badge-admin">{t('content.badge.manifest')}</span>
+                        ) : null}{' '}
+                        {post.topic}
+                      </td>
+                      <td>{t(`content.type.${post.ctype}`)}</td>
+                      <td>
+                        <span className={`status-badge status-${post.status}`}>
+                          {t(`content.status.${post.status}`)}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => openPost(post.id)}
+                        >
+                          {t('content.table.open')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
+            </>
+          ) : null}
         </div>
       ) : null}
 
