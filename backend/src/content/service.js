@@ -766,6 +766,8 @@ async function runPhotoVisionCheck(ctx, { channel, post, generated, candidate })
 async function findPhotoCover(ctx, { channel, post, generated, history }) {
   const storage = ctx.storage;
   if (!storage) return null;
+  if (String(process.env.IMAGE_SEARCH_ENABLED ?? '1') === '0') return null;
+  if (process.env.NODE_ENV === 'test' && String(process.env.IMAGE_SEARCH_ENABLED) !== '1') return null;
   const queries = buildSearchQueries(post, generated);
   if (!queries.length) return null;
   const candidates = await searchPhotoCandidates(queries, { limit: 14 });
