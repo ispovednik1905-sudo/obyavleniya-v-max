@@ -383,6 +383,8 @@ export type ContentVideoStatusItem = {
     topic: string;
     publishAt: string | null;
   } | null;
+  previewUrl: string | null;
+  previewExpiresAt: string | null;
   sourceSite: string;
   sourceUrl: string;
   title: string;

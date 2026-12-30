@@ -464,6 +464,8 @@ export const ru: Record<string, string> = {
   'content.videoStatus.col.source': 'Источник',
   'content.videoStatus.col.duration': 'Длительность',
   'content.videoStatus.col.compression': 'Сжатие',
+  'content.videoStatus.col.preview': 'Просмотр',
+  'content.videoStatus.watch': 'Смотреть',
   'content.videoStatus.col.publishAt': 'Публикация',
   'content.videoStatus.col.topic': 'Тема',
   'content.videoStatus.col.video': 'Видео',
