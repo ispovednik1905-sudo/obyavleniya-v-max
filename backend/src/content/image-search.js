@@ -132,7 +132,7 @@ function dedupeCandidates(list) {
   return out;
 }
 
-const PROVIDER_PRIORITY = { openverse: 0, wikimedia: 1, bing: 2, web: 3 };
+const PROVIDER_PRIORITY = { openverse: 0, wikimedia: 1, bing: 2, ddg: 3, web: 4 };
 
 export function sortCandidates(list) {
   return [...list].sort((a, b) => {
@@ -279,6 +279,40 @@ async function searchBing(query, limit = 10) {
   return parseBingImageHtml(html, query).slice(0, limit);
 }
 
+async function searchDuckDuckGoImages(query, limit = 10) {
+  const pageUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iax=images&ia=images`;
+  const page = await fetchWithTimeout(pageUrl, { timeoutMs: 10_000 });
+  if (!page.ok) return [];
+  const html = await page.text();
+  const vqdMatch = /vqd=["']?([\d-]+)/.exec(html);
+  const vqd = vqdMatch?.[1];
+  if (!vqd) return [];
+  const apiUrl = `https://duckduckgo.com/i.js?l=ru-ru&o=json&q=${encodeURIComponent(query)}&vqd=${vqd}`;
+  const response = await fetchWithTimeout(apiUrl, {
+    timeoutMs: 10_000,
+    headers: { Referer: 'https://duckduckgo.com/', Accept: 'application/json' },
+  });
+  if (!response.ok) return [];
+  const data = await response.json().catch(() => null);
+  const results = Array.isArray(data?.results) ? data.results : [];
+  return results
+    .filter((item) => item?.image && /^https?:\/\//i.test(item.image))
+    .slice(0, limit)
+    .map((item) => ({
+      provider: 'ddg',
+      title: item.title || '',
+      imageUrl: item.image,
+      sourceUrl: item.url || item.image,
+      sourceSite: hostOf(item.url || item.image),
+      author: '',
+      license: 'unknown',
+      attributionRequired: false,
+      width: Number(item.width) || null,
+      height: Number(item.height) || null,
+      query,
+    }));
+}
+
 async function duckDuckGoPages(query, limit = 5) {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const response = await fetchWithTimeout(url, { timeoutMs: 10_000 });
@@ -381,11 +415,32 @@ export async function searchPhotoCandidates(queries, { limit = 16 } = {}) {
     tasks.push(searchOpenverse(query, 10).catch(() => []));
     tasks.push(searchWikimedia(query, 10).catch(() => []));
     tasks.push(searchBing(query, 10).catch(() => []));
+    tasks.push(searchDuckDuckGoImages(query, 10).catch(() => []));
     tasks.push(searchWebImages(query, 4).catch(() => []));
   }
   const settled = await Promise.all(tasks);
   const merged = dedupeCandidates(settled.flat());
-  return sortCandidates(merged).slice(0, limit);
+  const buckets = new Map();
+  for (const candidate of merged) {
+    if (!buckets.has(candidate.provider)) buckets.set(candidate.provider, []);
+    buckets.get(candidate.provider).push(candidate);
+  }
+  const order = Object.keys(PROVIDER_PRIORITY).sort(
+    (a, b) => (PROVIDER_PRIORITY[a] ?? 9) - (PROVIDER_PRIORITY[b] ?? 9)
+  );
+  const out = [];
+  let progressed = true;
+  while (out.length < limit && progressed) {
+    progressed = false;
+    for (const provider of order) {
+      const bucket = buckets.get(provider);
+      if (!bucket?.length) continue;
+      out.push(bucket.shift());
+      progressed = true;
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
 }
 
 export async function downloadPhotoCandidate(candidate) {
@@ -432,7 +487,7 @@ export async function downloadPhotoCandidate(candidate) {
   }
 }
 
-const PROVIDER_SCORE = { openverse: 30, wikimedia: 30, bing: 20, web: 10 };
+const PROVIDER_SCORE = { openverse: 30, wikimedia: 30, bing: 22, ddg: 20, web: 10 };
 
 export function pickBestPhotoCandidate(candidates, { targetRatio = 1.75 } = {}) {
   let best = null;
