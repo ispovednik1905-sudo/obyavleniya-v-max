@@ -420,3 +420,15 @@ button:active { transform: translateY(1px); }
 
 .ads-preset-row, .ads-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .ads-preset-row button, .ads-chip-row button { padding: 5px 8px; font-size: 12px; }
+
+.content-table.compact { table-layout: fixed; }
+.content-table.compact th, .content-table.compact td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.content-table.compact td:nth-child(2) { overflow-wrap: normal; }
+.content-table.compact td button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.content-table.compact td:last-child { overflow: visible; }
+.section-toggle { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; padding: 4px 0; cursor: pointer; color: inherit; font: inherit; text-align: left; }
+.section-toggle:hover { color: #1668a8; }
+.section-toggle h4, .section-toggle strong { margin: 0; }
+.section-toggle .chevron { display: inline-block; width: 12px; color: #687080; }
+.section-toggle .section-count { color: #687080; font-weight: 500; }
+.content-show-more { margin-top: 8px; }
