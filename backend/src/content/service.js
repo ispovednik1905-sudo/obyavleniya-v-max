@@ -785,7 +785,7 @@ async function generatePhotoQueries(ctx, { channel, post, generated }) {
             .slice(0, 700)}`,
         },
       ],
-      maxTokens: 160,
+      maxTokens: 1200,
       temperature: 0.4,
     });
     await recordUsage(ctx.pool, {
@@ -809,7 +809,7 @@ async function generatePhotoQueries(ctx, { channel, post, generated }) {
   return fallback;
 }
 
-async function findPhotoCover(ctx, { channel, post, generated, history }) {
+export async function findPhotoCover(ctx, { channel, post, generated, history }) {
   const storage = ctx.storage;
   if (!storage) return null;
   if (String(process.env.IMAGE_SEARCH_ENABLED ?? '1') === '0') return null;
