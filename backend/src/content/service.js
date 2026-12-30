@@ -977,6 +977,7 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
        WHERE id = $1`,
       [postId, mid]
     );
+    await pool.query('DELETE FROM content_video_queue WHERE post_id = $1', [postId]);
     if (post.is_manifest) {
       try {
         await pinMaxMessage(

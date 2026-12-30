@@ -1214,6 +1214,7 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                   <thead>
                     <tr>
                       <th>{t('content.videoStatus.col.title')}</th>
+                      <th>{t('content.videoStatus.col.post')}</th>
                       <th>{t('content.videoStatus.col.status')}</th>
                       <th>{t('content.videoStatus.col.source')}</th>
                       <th>{t('content.videoStatus.col.duration')}</th>
@@ -1224,6 +1225,17 @@ export default function ContentAdminPage({ token }: { token: string | null }) {
                     {videoStatus.queue.map((item) => (
                       <tr key={item.id}>
                         <td>{item.title || `#${item.id}`}</td>
+                        <td>
+                          {item.post
+                            ? `#${item.post.id} ${item.post.topic}${item.post.publishAt ? ` · ${formatDateTime(item.post.publishAt, activeTimezone)}` : ''}`
+                            : item.slot
+                              ? t('content.videoStatus.plannedSlot', {
+                                  id: item.slot.id,
+                                  topic: item.slot.topic,
+                                  date: item.slot.publishAt ? formatDateTime(item.slot.publishAt, activeTimezone) : '',
+                                })
+                              : t('content.videoStatus.free')}
+                        </td>
                         <td>{t(`content.videoStatus.status.${item.status}` as const)}</td>
                         <td>{item.sourceSite || '—'}</td>
                         <td>{item.durationSeconds ? `${Math.round(item.durationSeconds)} c` : '—'}</td>
