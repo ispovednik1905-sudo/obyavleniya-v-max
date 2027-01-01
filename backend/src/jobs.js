@@ -1080,7 +1080,8 @@ async function cleanupMedia(ctx) {
   );
   const contentMedia = await pool.query(
     `SELECT media_path FROM content_posts WHERE media_path IS NOT NULL
-     UNION SELECT media_path FROM recurring_posts WHERE media_path IS NOT NULL`
+     UNION SELECT media_path FROM recurring_posts WHERE media_path IS NOT NULL
+     UNION SELECT media_path FROM content_video_queue WHERE media_path IS NOT NULL`
   );
   for (const row of contentMedia.rows) {
     if (row.media_path) referenced.add(path.resolve(row.media_path));

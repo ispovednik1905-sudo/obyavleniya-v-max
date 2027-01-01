@@ -684,6 +684,7 @@ export function registerContentRoutes(app, ctx) {
       ready: queue.filter((item) => item.status === 'ready').length,
       assigned: queue.filter((item) => item.status === 'assigned').length,
       failed: queue.filter((item) => item.status === 'failed').length,
+      missing: queue.filter((item) => item.status === 'missing').length,
     };
     const target = Number(process.env.VIDEO_QUEUE_TARGET) || Math.max(3, Number(channel.video_posts_per_day) || 1);
     const posts = postsResult.rows.map((row) => ({
@@ -713,7 +714,13 @@ export function registerContentRoutes(app, ctx) {
         videoQueueTarget: target,
       },
       counts: { ...counts, target },
-      queue: queue.filter((item) => item.status === 'ready' || item.status === 'assigned' || item.status === 'failed'),
+      queue: queue.filter(
+        (item) =>
+          item.status === 'ready' ||
+          item.status === 'assigned' ||
+          item.status === 'failed' ||
+          item.status === 'missing'
+      ),
       posts,
     };
   });

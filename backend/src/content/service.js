@@ -15,7 +15,7 @@ import {
   rankPhotoCandidates,
   searchPhotoCandidates,
 } from './image-search.js';
-import { consumeQueuedVideo } from './video-first.js';
+import { consumeQueuedVideo, ensureQueuedVideoUsable, searchQueueVideo } from './video-first.js';
 import { computeMonthSlots, formatDateInTimeZone } from './scheduling.js';
 import { fetchNewsItems } from './news.js';
 import {
@@ -1079,9 +1079,61 @@ async function deleteOldMaxPost(ctx, post, channel) {
   void channel;
 }
 
+async function mediaFileExists(filePath) {
+  if (!filePath) return false;
+  try {
+    const stat = await fs.stat(filePath);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function restoreMissingVideoFile(ctx, postId) {
+  const { pool } = ctx;
+  const post = await loadPostWithChannel(pool, postId);
+  if (!post) return { ok: false, error: 'missing' };
+  const isVideoPost = String(post.media_mime || '').startsWith('video/') || post.ctype === 'video';
+  if (!isVideoPost || (await mediaFileExists(post.media_path))) return { ok: true, post };
+  if (post.status === 'sent') {
+    const itemRes = await pool.query(
+      `SELECT * FROM content_video_queue
+       WHERE post_id = $1 AND status IN ('ready', 'assigned', 'missing')
+       ORDER BY id DESC LIMIT 1`,
+      [post.id]
+    );
+    const item = itemRes.rows[0];
+    const restored = item ? await ensureQueuedVideoUsable(ctx, item) : null;
+    if (!restored) return { ok: false, error: 'content.media_missing' };
+    await pool.query(
+      `UPDATE content_posts
+       SET media_path = $2, media_mime = $3, media_width = $4, media_height = $5, updated_at = NOW()
+       WHERE id = $1`,
+      [
+        post.id,
+        restored.media_path,
+        restored.media_mime || post.media_mime,
+        restored.media_width ?? post.media_width,
+        restored.media_height ?? post.media_height,
+      ]
+    );
+    return { ok: true, post: (await loadPostWithChannel(pool, postId)) || post };
+  }
+  const regenerated = await runContentGenerate(ctx, { postId });
+  const updated = await loadPostWithChannel(pool, postId);
+  if (!regenerated.ok || !updated || !(await mediaFileExists(updated.media_path))) {
+    return {
+      ok: false,
+      error: regenerated.error || regenerated.skipped || 'content.video_not_ready',
+      post: updated || post,
+    };
+  }
+  return { ok: true, post: updated };
+}
+
 export async function publishPostNow(ctx, postId, { republish = false, force = false } = {}) {
   const { pool, config } = ctx;
-  const post = await loadPostWithChannel(pool, postId);
+  let post = await loadPostWithChannel(pool, postId);
   if (!post) return { skipped: 'missing' };
   if (post.status === 'cancelled') return { skipped: 'cancelled' };
   if (post.channel_enabled === false) return { skipped: 'channel_disabled' };
@@ -1107,6 +1159,20 @@ export async function publishPostNow(ctx, postId, { republish = false, force = f
   } else if (post.status !== 'ready' && !(force && post.text)) {
     return { skipped: 'not_ready' };
   }
+  const restored = await restoreMissingVideoFile(ctx, postId);
+  if (!restored.ok) {
+    const message = String(restored.error || 'content.media_missing').slice(0, 500);
+    await pool.query('UPDATE content_posts SET error = $2, updated_at = NOW() WHERE id = $1', [postId, message]);
+    await notify(pool, {
+      channelId: post.channel_id,
+      postId,
+      level: 'error',
+      code: 'publish_failed',
+      params: { channelId: post.channel_id, postId, topic: post.topic, reason: message },
+    });
+    return { ok: false, error: message };
+  }
+  post = restored.post;
   await pool.query(
     `UPDATE content_posts
      SET status = 'sending', error = NULL, updated_at = NOW(),
@@ -1325,24 +1391,37 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
   if (post.status === 'sent' && !republish) return { skipped: 'already_sent' };
   const previousStatus = post.status;
   let queuedVideo = null;
+  let videoFallbackToCover = false;
   if (post.ctype === 'video') {
     queuedVideo = await consumeQueuedVideo(ctx, post);
     if (!queuedVideo) {
-      await pool.query(
-        `UPDATE content_posts
-         SET status = 'planned', error = 'content.video_not_ready',
-             retry_at = NOW() + INTERVAL '15 minutes', updated_at = NOW()
-         WHERE id = $1`,
-        [postId]
-      );
-      await notify(pool, {
-        channelId: post.channel_id,
-        postId,
-        level: 'warning',
-        code: 'generation_failed',
-        params: { channelId: post.channel_id, postId, topic: post.topic, reason: 'no_video_queued' },
-      });
-      return { ok: false, skipped: 'video_not_ready' };
+      const channelRow = (await loadChannel(pool, post.channel_id)) || post;
+      for (let attempt = 0; attempt < 2 && !queuedVideo; attempt += 1) {
+        const searched = await searchQueueVideo(ctx, channelRow).catch(() => null);
+        if (searched?.ok && searched.item) {
+          queuedVideo = await consumeQueuedVideo(ctx, post);
+        }
+      }
+    }
+    if (!queuedVideo) {
+      if (post.video_fallback_cover === false) {
+        await pool.query(
+          `UPDATE content_posts
+           SET status = 'planned', error = 'content.video_not_ready',
+               retry_at = NOW() + INTERVAL '15 minutes', updated_at = NOW()
+           WHERE id = $1`,
+          [postId]
+        );
+        await notify(pool, {
+          channelId: post.channel_id,
+          postId,
+          level: 'warning',
+          code: 'generation_failed',
+          params: { channelId: post.channel_id, postId, topic: post.topic, reason: 'no_video_queued' },
+        });
+        return { ok: false, skipped: 'video_not_ready' };
+      }
+      videoFallbackToCover = true;
     }
   }
   await pool.query(
@@ -1399,6 +1478,16 @@ export async function runContentGenerate(ctx, { postId, republish = false }) {
       generated.videoMeta = queuedVideo.video_meta && typeof queuedVideo.video_meta === 'object' ? queuedVideo.video_meta : {};
       if (generated.videoMeta.attributionText) {
         generated.text = appendVideoAttribution(generated.text, generated.videoMeta.attributionText);
+      }
+    } else if (videoFallbackToCover) {
+      generated.videoMeta = { fallback: true, reason: 'no_video_queued' };
+      const history = await loadImageHistory(ctx, post.channel_id, post.id);
+      media = await generatePostCover(ctx, { channel: post, post, generated, history });
+      if (media?.finalPrompt) generated.imagePrompt = media.finalPrompt;
+      if (media?.imageText !== undefined) generated.imageText = media.imageText;
+      if (media?.imageMeta) generated.imageMeta = media.imageMeta;
+      if (media?.imageMeta?.attributionText) {
+        generated.text = appendVideoAttribution(generated.text, media.imageMeta.attributionText);
       }
     } else {
       media = await generateMediaForPost(ctx, {
