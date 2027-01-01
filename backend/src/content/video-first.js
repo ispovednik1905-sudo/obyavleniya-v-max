@@ -7,6 +7,7 @@ import { createPlusVibeClient } from './plusvibe.js';
 import { analyzeVideoSpeech } from './audio-analysis.js';
 import { fetchNewsItems } from './news.js';
 import { isQuietHours } from '../quiet-hours.js';
+import { isPathInside } from '../upload.js';
 import {
   claimCandidate,
   countPendingCandidates,
@@ -441,20 +442,113 @@ export async function videoRefill(ctx, channelId = 0) {
   return { discoveredTorrents, tick };
 }
 
+async function videoFileExists(filePath) {
+  if (!filePath) return false;
+  try {
+    const stat = await fs.stat(filePath);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function queuedVideoFileExists(ctx, item) {
+  if (!item?.media_path) return false;
+  const mediaDirectory = ctx?.storage?.mediaDirectory;
+  if (mediaDirectory && !isPathInside(mediaDirectory, item.media_path)) return false;
+  return videoFileExists(item.media_path);
+}
+
+async function markQueuedVideoMissing(ctx, item, reason = 'media_missing') {
+  await ctx.pool.query(
+    `UPDATE content_video_queue
+     SET status = 'missing', error = $2, updated_at = NOW()
+     WHERE id = $1`,
+    [item.id, String(reason).slice(0, 250)]
+  );
+}
+
+async function redownloadQueuedVideo(ctx, item) {
+  if (!item?.source_url) return null;
+  const channelRows = await ctx.pool.query('SELECT * FROM content_channels WHERE id = $1', [item.channel_id]);
+  const channel = channelRows.rows[0];
+  if (!channel) return null;
+  const settings = videoSettingsFromChannel(channel);
+  const candidate = {
+    videoUrl: item.source_url,
+    pageUrl: item.source_page_url || item.source_url,
+    site: item.source_site || hostOf(item.source_url),
+    author: item.source_author || item.source_site || '',
+    title: item.title || '',
+    ytdlp: !/\.(mp4|webm|mov|mkv)(\?|#|$)/i.test(String(item.source_url)),
+  };
+  try {
+    const downloaded = await downloadVideoCandidate(ctx, channel, candidate, {
+      ...settings,
+      whitelistOnly: false,
+      processMode: 'transcode',
+    });
+    if (!downloaded?.media?.path) return null;
+    const meta = {
+      ...(item.video_meta && typeof item.video_meta === 'object' ? item.video_meta : {}),
+      ...(downloaded.meta && typeof downloaded.meta === 'object' ? downloaded.meta : {}),
+    };
+    const updated = await ctx.pool.query(
+      `UPDATE content_video_queue
+       SET media_path = $2, media_mime = $3, media_width = $4, media_height = $5,
+           video_meta = $6::jsonb, error = NULL, updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [
+        item.id,
+        downloaded.media.path,
+        downloaded.media.mimeType || item.media_mime || 'video/mp4',
+        downloaded.media.width ?? item.media_width ?? null,
+        downloaded.media.height ?? item.media_height ?? null,
+        JSON.stringify(meta),
+      ]
+    );
+    return updated.rows[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureQueuedVideoUsable(ctx, item) {
+  if (await queuedVideoFileExists(ctx, item)) return item;
+  const restored = await redownloadQueuedVideo(ctx, item);
+  if (restored && (await queuedVideoFileExists(ctx, restored))) return restored;
+  await markQueuedVideoMissing(ctx, item, 'media_missing');
+  if (item?.media_path) await ctx.storage?.removeFile?.(item.media_path).catch?.(() => {});
+  return null;
+}
+
 export async function consumeQueuedVideo(ctx, post) {
   const { pool } = ctx;
-  const result = await pool.query(
-    `UPDATE content_video_queue
-     SET status = 'assigned', post_id = $3, updated_at = NOW()
-     WHERE id = (
-       SELECT id FROM content_video_queue
-       WHERE channel_id = $1 AND (status = 'ready' OR (status = 'assigned' AND post_id = $2))
-       ORDER BY id ASC LIMIT 1
-     )
-     RETURNING *`,
-    [post.channel_id, post.id, post.id]
-  );
-  return result.rows[0] || null;
+  const attempted = [];
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const result = await pool.query(
+      `UPDATE content_video_queue
+       SET status = 'assigned', post_id = $3, updated_at = NOW()
+       WHERE id = (
+         SELECT id FROM content_video_queue
+         WHERE channel_id = $1
+           AND status IN ('ready', 'assigned')
+           AND (status = 'ready' OR post_id = $2)
+           AND NOT (id = ANY($4::bigint[]))
+         ORDER BY CASE WHEN status = 'assigned' AND post_id = $2 THEN 0 ELSE 1 END, id ASC
+         LIMIT 1
+       )
+       RETURNING *`,
+      [post.channel_id, post.id, post.id, attempted]
+    );
+    const item = result.rows[0];
+    if (!item) return null;
+    attempted.push(Number(item.id));
+    const usable = await ensureQueuedVideoUsable(ctx, item);
+    if (usable) return usable;
+  }
+  return null;
 }
 
 export async function analyzeUrlForChannel(ctx, { channel, url }) {
